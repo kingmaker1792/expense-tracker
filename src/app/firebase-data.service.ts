@@ -18,7 +18,8 @@ import {
 
 export type ExpenseType = 'cake' | 'home';
 export type OrderStatus = 'Confirmed' | 'In progress' | 'Ready' | 'Delivered' | 'Closed';
-export interface OrderPayment { id: string; amount: number; date: string; type: 'Advance' | 'Delivery' | 'Other' | 'Correction'; }
+export type OrderPaymentMode = 'Online' | 'Cash';
+export interface OrderPayment { id: string; amount: number; date: string; type: 'Advance' | 'Delivery' | 'Other' | 'Correction'; mode?: OrderPaymentMode; }
 
 export interface Expense {
   id: string; name: string; amount: number; date: string; paymentMode: string; paidBy: string; type: ExpenseType; tripId?: string;
@@ -30,7 +31,7 @@ export interface CakeOrder {
   id: string; customer: string; phone: string; address: string; occasion: string;
   location: 'Inside complex' | 'Outside complex'; residentReferral: boolean;
   flavour: string; cakeType: string; setup: 'Delivery' | 'Cake setup' | 'Self pickup'; deliveredBy: string;
-  quantity: number; cakeWeight: string; cakeMessage: string; amount: number; advancePaid: number; payments?: OrderPayment[];
+  quantity: number; cakeWeight: string; cakeMessage: string; comment?: string; showComment?: boolean; amount: number; advancePaid: number; paymentMode?: OrderPaymentMode; payments?: OrderPayment[];
   deliveryAmount: number; deliveryMethod: 'Cab' | 'Delivery man' | 'Porter'; deliveryFeeType: 'Free' | 'Paid'; deliveryBookedBy: 'Client' | 'Us'; deliveryCost: number; extraExpenses: number; deliveryExpense?: number; deliveryExpenseSynced?: boolean; dueDate: string; status: OrderStatus;
 }
 
@@ -239,6 +240,7 @@ export class FirebaseDataService {
     });
   }
   async recordOrderPayment(id: string, payment: OrderPayment): Promise<void> {
+    if (payment.mode !== 'Online' && payment.mode !== 'Cash') throw new Error('Select Online or Cash for this payment.');
     await this.runOperation('Recording payment…', async () => {
       const db = await this.getDb();
       await runTransaction(db, async transaction => {
@@ -251,7 +253,7 @@ export class FirebaseDataService {
         if (!Number.isFinite(payment.amount) || payment.amount <= 0 || payment.amount > total - paid) throw new Error('Payment exceeds the balance due.');
         const nextPaid = paid + payment.amount;
         const status: OrderStatus = (order['status'] === 'Delivered' || order['status'] === 'Closed') && nextPaid >= total ? 'Closed' : order['status'];
-        transaction.update(orderRef, { advancePaid: nextPaid, payments: [...(Array.isArray(order['payments']) ? order['payments'] : []), payment], status });
+        transaction.update(orderRef, { advancePaid: nextPaid, paymentMode: payment.mode, payments: [...(Array.isArray(order['payments']) ? order['payments'] : []), payment], status });
       });
     });
   }

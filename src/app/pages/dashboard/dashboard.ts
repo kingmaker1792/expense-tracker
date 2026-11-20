@@ -32,6 +32,8 @@ export class Dashboard {
   readonly allCakeExpenseValue = computed(() => this.data.expenses().filter(item=>item.type==='cake').reduce((sum,item)=>sum+item.amount,0));
   readonly allHomeExpenseValue = computed(() => this.data.allExpenses().filter(item=>item.type==='home').reduce((sum,item)=>sum+item.amount,0));
   readonly allOrderValue = computed(() => this.data.orders().reduce((sum,order)=>sum+this.orderValue(order),0));
+  readonly currentPaymentModes = computed(() => {const month=this.monthKey(new Date());const payments=this.data.orders().flatMap(order=>order.payments??[]).filter(payment=>payment.date.startsWith(month));const cash=payments.filter(payment=>payment.mode==='Cash').reduce((sum,payment)=>sum+payment.amount,0);const total=payments.reduce((sum,payment)=>sum+payment.amount,0);return {online:total-cash,cash,total};});
+  readonly allPaymentModes = computed(() => {const cash=this.data.orders().flatMap(order=>order.payments??[]).filter(payment=>payment.mode==='Cash').reduce((sum,payment)=>sum+payment.amount,0);const total=this.data.orders().reduce((sum,order)=>sum+order.advancePaid,0);return {online:total-cash,cash,total};});
   readonly currentDeliveryIncome = computed(() => this.data.orders().filter(order=>this.isSameMonth(order.dueDate,new Date())).reduce((sum,order)=>sum+order.deliveryAmount,0));
   readonly allDeliveryIncome = computed(() => this.data.orders().reduce((sum,order)=>sum+order.deliveryAmount,0));
   readonly currentDeliveryExpense = computed(() => this.deliveryLedgerExpenses().filter(item=>this.isSameMonth(item.date,new Date())).reduce((sum,item)=>sum+item.amount,0)+this.data.orders().filter(order=>this.isSameMonth(order.dueDate,new Date())).reduce((sum,order)=>sum+this.legacyDeliveryExpense(order),0));
