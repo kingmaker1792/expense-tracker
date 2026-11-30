@@ -62,6 +62,32 @@ h3 { font-size: 16px; font-weight: 730; letter-spacing: -.02em; }
 .p-dialog-content { padding: 8px 23px 22px; }
 .dialog-intro { font-size: 12px; margin: 0 0 18px; }
 .mannam-dialog .frequent-list { max-height: 290px; overflow: auto; }
+.expense-editor-backdrop,.frequent-manager-backdrop { z-index:70; }
+.expense-editor-dialog { width:min(680px,100%); max-height:min(90dvh,760px); display:flex; flex-direction:column; overflow:hidden; border:1px solid #e6ddea; border-radius:22px; background:#fff; box-shadow:0 30px 90px #21152f55; }
+.expense-editor-header { display:grid; grid-template-columns:42px minmax(0,1fr) 38px; align-items:center; gap:12px; padding:20px 23px; border-bottom:1px solid #eee5ef; background:linear-gradient(110deg,#f7eefb,#fffaf7); }
+.expense-editor-header .form-icon { width:42px; height:42px; background:#eadcf6; color:#684388; font-size:21px; }
+.expense-editor-header h3 { margin:2px 0; color:#32243e; font-size:21px; }
+.expense-editor-header small { color:#776c7e; font-size:11px; }
+.expense-editor-close { width:38px; height:38px; border:1px solid #e8ddea; border-radius:10px; background:#fff; color:#65546c; font-size:25px; line-height:1; }
+.expense-editor-close:hover { background:#f3eafb; }
+.expense-editor-form.entry-form { grid-template-columns:repeat(2,minmax(0,1fr)); gap:17px; min-height:0; margin:0; padding:22px 23px 24px; overflow-y:auto; overscroll-behavior:contain; border:0; border-radius:0; box-shadow:none; animation:none; }
+.expense-editor-form .form-title { display:none; }
+.expense-editor-form .field.wide,.expense-editor-form .form-actions { grid-column:1/-1; }
+.expense-editor-form .form-actions { padding-top:8px; border-top:1px solid #eee5ef; }
+.frequent-manager-backdrop { z-index:75; }
+.frequent-manager-backdrop .frequent-modal { width:min(520px,100%); max-height:min(88dvh,700px); padding:0; overflow:hidden; }
+.frequent-manager-content { padding:22px 23px 24px; overflow-y:auto; }
+.frequent-manager-content .frequent-add { margin-top:0; }
+.confirm-layer { z-index:90; }
+body:has(.expense-editor-backdrop,.frequent-manager-backdrop) { overflow:hidden; }
+@media(max-width:700px) {
+  .expense-editor-backdrop { padding:0; align-items:stretch; }
+  .expense-editor-dialog { width:100%; max-height:100dvh; height:100dvh; border-radius:0; }
+  .expense-editor-header { padding:16px 18px; }
+  .expense-editor-form.entry-form { grid-template-columns:1fr; gap:15px; padding:18px 17px calc(24px + env(safe-area-inset-bottom)); }
+  .expense-editor-form .field.wide,.expense-editor-form .form-actions { grid-column:1; }
+  .frequent-manager-backdrop .frequent-modal { max-height:90dvh; }
+}
 .expense-prime-table .p-datatable-table { min-width: 720px; }
 .expense-prime-table .p-datatable-thead > tr > th { padding: 13px 18px; font-size: 10px; letter-spacing: .07em; background: #f8faff; color: #65768e; }
 .expense-prime-table .p-datatable-tbody > tr > td { padding: 15px 18px; border-color: #edf1f7; }

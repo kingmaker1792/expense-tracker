@@ -5,9 +5,8 @@ import { Expense, ExpenseType, FirebaseDataService } from '../../firebase-data.s
 import { Select } from 'primeng/select';
 import { TableModule } from 'primeng/table';
 import { DatePicker } from 'primeng/datepicker';
-import { Dialog } from 'primeng/dialog';
 
-@Component({ selector: 'app-expenses', imports: [FormsModule, ReactiveFormsModule, Select, TableModule, DatePicker, Dialog], templateUrl: './expenses.html' })
+@Component({ selector: 'app-expenses', imports: [FormsModule, ReactiveFormsModule, Select, TableModule, DatePicker], templateUrl: './expenses.html' })
 export class Expenses {
   private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService);
   private readonly route=inject(ActivatedRoute);
@@ -37,10 +36,11 @@ export class Expenses {
   });
   readonly rangeLabel = computed(() => { const exact=this.selectedMonth(); if(exact) return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric'}).format(new Date(`${exact}-01T00:00:00`)); const period=this.months(); if(period==='all') return 'Last 12 months'; const now=new Date(); const start=new Date(now.getFullYear(),now.getMonth()-period+1,1); const fmt=new Intl.DateTimeFormat('en-IN',{month:'short',year:'numeric'}); return period===1 ? fmt.format(now) : `${fmt.format(start)} – ${fmt.format(now)}`; });
   setType(type: ExpenseType) { this.expenseType.set(type); this.reset(); }
+  openNew() { this.closeForm(); this.showFrequentManager.set(false); this.showForm.set(true); }
   async save() { const v = this.form.getRawValue(); const name = v.customName.trim() || v.preset; if (this.form.invalid || !name) { this.form.markAllAsTouched(); this.notify('Please complete all required fields.', true); return; } try { const id=this.editingId(); const item={ id:id??'', name, amount:Number(v.amount), date:v.date, paymentMode:v.paymentMode, paidBy:v.paidBy, type:this.expenseType() }; if(id) await this.data.updateExpense(item); else { const {id:_,...newItem}=item; await this.data.addExpense(newItem); } this.notify(id?'Expense updated successfully.':'Expense added successfully.'); this.closeForm(); } catch { this.notify('Unable to save expense. Check Firebase access.', true); } }
-  edit(item: Expense) { if(item.tripId){window.location.href='/trips';return;} this.editingId.set(item.id); this.form.reset({preset:'',customName:item.name,amount:item.amount,date:item.date,paymentMode:item.paymentMode,paidBy:item.paidBy}); this.showForm.set(true); window.scrollTo({top:80,behavior:'smooth'}); }
+  edit(item: Expense) { if(item.tripId){window.location.href='/trips';return;} this.showFrequentManager.set(false); this.editingId.set(item.id); this.form.reset({preset:'',customName:item.name,amount:item.amount,date:item.date,paymentMode:item.paymentMode,paidBy:item.paidBy}); this.showForm.set(true); }
   closeForm() { this.editingId.set(null); this.showForm.set(false); this.form.reset({ preset:'',customName:'',amount:null,date:this.today(),paymentMode:'GPay',paidBy:'Sonam' }); }
-  requestRemove(item: Expense) { this.deleteTarget.set({kind:'expense',item}); }
+  requestRemove(item: Expense) { this.showForm.set(false); this.deleteTarget.set({kind:'expense',item}); }
   updateFrequentName(e: Event) { this.frequentName.set((e.target as HTMLInputElement).value); }
   async addFrequent() { try { if (await this.data.addFrequentExpense(this.expenseType(), this.frequentName())) { this.notify('Frequent expense added.'); this.frequentName.set(''); } else this.notify('Enter a unique expense name.', true); } catch { this.notify('Unable to save frequent expense.', true); } }
   requestRemoveFrequent(name: string) { this.deleteTarget.set({kind:'frequent',name}); }
