@@ -1,12 +1,10 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { Expense, ExpenseType, FirebaseDataService } from '../../firebase-data.service';
-import { Select } from 'primeng/select';
 import { TableModule } from 'primeng/table';
-import { DatePicker } from 'primeng/datepicker';
 
-@Component({ selector: 'app-expenses', imports: [FormsModule, ReactiveFormsModule, Select, TableModule, DatePicker], templateUrl: './expenses.html' })
+@Component({ selector: 'app-expenses', imports: [ReactiveFormsModule, TableModule], templateUrl: './expenses.html' })
 export class Expenses {
   private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService);
   private readonly route=inject(ActivatedRoute);
@@ -16,8 +14,6 @@ export class Expenses {
   readonly form = this.fb.nonNullable.group({ preset: [''], customName: [''], amount: [null as number | null, [Validators.required, Validators.min(1)]], date: [this.today(), Validators.required], paymentMode: ['GPay', Validators.required], paidBy: ['Sonam', Validators.required] });
   readonly paymentModes = ['GPay', 'Cash', 'Debit card', 'Credit card'];
   readonly people = ['Manmohan', 'Sonam', 'Nadani', 'Gopal'];
-  expenseDate():Date { return new Date(`${this.form.controls.date.value}T00:00:00`); }
-  setExpenseDate(value:Date|null):void { if(value instanceof Date && !Number.isNaN(value.getTime())) this.form.controls.date.setValue(`${value.getFullYear()}-${String(value.getMonth()+1).padStart(2,'0')}-${String(value.getDate()).padStart(2,'0')}`); }
   readonly filtered = computed(() => {
     const q = this.search().toLowerCase(); const period=this.months(); const exactMonth=this.selectedMonth(); const now=new Date();
     const start=new Date(now.getFullYear(),now.getMonth()-(period==='all'?12:period)+1,1);

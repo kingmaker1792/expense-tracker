@@ -27,6 +27,9 @@ describe('Expenses dialogs', () => {
     addButton.click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.expense-editor-dialog[aria-modal="true"]')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.expense-editor-dialog input[type="date"]')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.expense-editor-dialog p-select, .expense-editor-dialog p-datepicker')).toBeFalsy();
+    for (let index = 0; index < 5; index++) fixture.detectChanges();
     (fixture.nativeElement.querySelector('.expense-editor-close') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.expense-editor-dialog')).toBeFalsy();
