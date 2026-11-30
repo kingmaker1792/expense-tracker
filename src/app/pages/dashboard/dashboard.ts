@@ -1,9 +1,13 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { CakeOrder, FirebaseDataService } from '../../firebase-data.service';
+import { CakeOrder, FirebaseDataService, orderProducts } from '../../firebase-data.service';
+import { AnalyticsChart } from '../../analytics-chart';
+import type { EChartsOption } from 'echarts';
+import { LucideArrowUpRight, LucideCakeSlice, LucideCalendarDays, LucideClipboardList, LucideClock3, LucideHouse, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideTrendingUp, LucideTruck, LucideWallet } from '@lucide/angular';
 
-@Component({ selector: 'app-dashboard', imports: [RouterLink], templateUrl: './dashboard.html' })
+@Component({ selector: 'app-dashboard', imports: [RouterLink, AnalyticsChart, LucideArrowUpRight, LucideCakeSlice, LucideCalendarDays, LucideClipboardList, LucideClock3, LucideHouse, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideTrendingUp, LucideTruck, LucideWallet], templateUrl: './dashboard.html' })
 export class Dashboard {
+  productSummary(order:CakeOrder):string { return orderProducts(order).map(item=>item.type).join(' + '); }
   readonly data = inject(FirebaseDataService);
   readonly todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date()).toUpperCase();
   readonly currentMonthLabel = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(new Date());
@@ -26,6 +30,15 @@ export class Dashboard {
     });
   });
   readonly maxRevenue = computed(() => Math.max(...this.revenueSeries().map(item => item.total), 1));
+  readonly revenueChartOptions = computed<EChartsOption>(() => ({
+    animationDuration: 650,
+    animationEasing: 'cubicOut',
+    grid: { left: 8, right: 16, top: 28, bottom: 15, containLabel: true },
+    tooltip: { trigger: 'axis', backgroundColor: '#302740', borderWidth: 0, textStyle: { color: '#fff', fontSize: 12 }, valueFormatter: value => this.currency(Number(value)), axisPointer: { type: 'line', lineStyle: { color: '#b59ad0', type: 'dashed' } } },
+    xAxis: { type: 'category', boundaryGap: false, data: this.revenueSeries().map(point => point.month), axisTick: { show: false }, axisLine: { lineStyle: { color: '#dce5f2' } }, axisLabel: { color: '#708099', fontSize: 10, margin: 12 } },
+    yAxis: { type: 'value', axisLabel: { color: '#708099', formatter: value => `₹${Number(value) / 1000}k` }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
+    series: [{ type: 'line', data: this.revenueSeries().map(point => point.total), smooth: 0.35, showSymbol: false, symbolSize: 9, emphasis: { focus: 'series', scale: 1.2 }, lineStyle: { width: 3, color: '#8d61b5', cap: 'round' }, itemStyle: { color: '#8d61b5', borderWidth: 3, borderColor: '#fff' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(141,97,181,.29)' }, { offset: 1, color: 'rgba(141,97,181,.01)' }] } } }]
+  }));
   readonly revenueMonthsWithData = computed(() => this.revenueSeries().filter(item=>item.total>0));
   readonly currentMonthOrderValue = computed(() => this.revenueSeries().at(-1)?.total ?? 0);
   readonly allExpenseValue = computed(() => this.data.allExpenses().reduce((sum,item)=>sum+item.amount,0));
@@ -52,6 +65,26 @@ export class Dashboard {
     });
   });
   readonly maxExpense = computed(() => Math.max(...this.expenseSeries().flatMap(item=>[item.cake,item.home]),1));
+  readonly expenseChartOptions = computed<EChartsOption>(() => ({
+    animationDuration: 650,
+    animationEasing: 'cubicOut',
+    grid: { left: 8, right: 16, top: 42, bottom: 15, containLabel: true },
+    tooltip: { trigger: 'axis', backgroundColor: '#302740', borderWidth: 0, textStyle: { color: '#fff', fontSize: 12 }, valueFormatter: value => this.currency(Number(value)), axisPointer: { type: 'shadow', shadowStyle: { color: '#f5edf7' } } },
+    legend: { top: 2, right: 8, itemWidth: 9, itemHeight: 9, itemGap: 16, textStyle: { color: '#64748b', fontSize: 11 } },
+    xAxis: { type: 'category', data: this.expenseSeries().map(point => point.month), axisTick: { show: false }, axisLine: { lineStyle: { color: '#dce5f2' } }, axisLabel: { color: '#708099', fontSize: 10, margin: 12 } },
+    yAxis: { type: 'value', axisLabel: { color: '#708099', formatter: value => `₹${Number(value) / 1000}k` }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
+    series: [
+      { name: 'Cake', type: 'bar', barMaxWidth: 16, barGap: '30%', itemStyle: { color: '#df7b66', borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' }, data: this.expenseSeries().map(point => point.cake) },
+      { name: 'Home', type: 'bar', barMaxWidth: 16, itemStyle: { color: '#31a382', borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' }, data: this.expenseSeries().map(point => point.home) }
+    ]
+  }));
+  readonly spendingChartOptions = computed<EChartsOption>(() => ({
+    animationDuration: 700,
+    animationEasing: 'cubicOut',
+    color: ['#df7b66', '#31a382'],
+    tooltip: { trigger: 'item', backgroundColor: '#302740', borderWidth: 0, textStyle: { color: '#fff', fontSize: 12 }, valueFormatter: value => this.currency(Number(value)) },
+    series: [{ type: 'pie', radius: ['68%', '87%'], center: ['50%', '50%'], startAngle: 90, avoidLabelOverlap: true, padAngle: 3, itemStyle: { borderRadius: 7, borderColor: '#fff', borderWidth: 2 }, label: { show: false }, emphasis: { scale: true, scaleSize: 5 }, data: [{ name: 'Cake', value: this.data.cakeSpent() }, { name: 'Home', value: this.data.homeSpent() }] }]
+  }));
   readonly expenseMonthsWithData = computed(() => this.expenseSeries().filter(item=>item.total>0));
   readonly tripChartMonth=signal('all');
   readonly tripChartMonths=computed(()=>[...new Set(this.data.tripExpenses().map(item=>item.date.slice(0,7)))].sort((a,b)=>b.localeCompare(a)));
@@ -99,6 +132,7 @@ export class Dashboard {
       .filter(order => order.status !== 'Closed' && order.dueDate >= today)
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   });
+  readonly todayOrdersCount = computed(() => this.upcomingOrders().filter(order => order.dueDate === this.localDate(new Date())).length);
   readonly topClients = computed(() => {
     const map = new Map<string, { name:string; phone:string; total:number; orders:number; quantity:number }>();
     const now=new Date(); const start=this.monthKey(new Date(now.getFullYear(),now.getMonth()-11,1)); const end=this.monthKey(now);
@@ -114,6 +148,7 @@ export class Dashboard {
   currency(value: number): string { return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value); }
   initials(name: string): string { return name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase(); }
   monthShort(value: string): string { return new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(new Date(`${value}T00:00:00`)).toUpperCase(); }
+  shortDate(value: string): string { return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(`${value}T00:00:00`)); }
   setContributionMonth(event:Event): void { this.selectedContributionMonth.set((event.target as HTMLSelectElement).value); }
   setTripChartMonth(event:Event):void{this.tripChartMonth.set((event.target as HTMLSelectElement).value);}
   contributionShare(value:number): number { return this.contributionTotal() ? Math.round(value/this.contributionTotal()*100) : 0; }

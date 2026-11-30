@@ -26,13 +26,22 @@ export interface Expense {
 }
 export interface DeliveryExpenseInput { amount: number; date: string; paymentMode: string; paidBy: string; }
 export interface Trip { id: string; name: string; destination: string; startDate: string; endDate: string; notes: string; }
+export interface OrderProduct { type: string; quantity: number; unitPrice: number; flavour: string; cakeMessage: string; bouquetType: string; comment: string; }
 
 export interface CakeOrder {
   id: string; customer: string; phone: string; address: string; occasion: string;
   location: 'Inside complex' | 'Outside complex'; residentReferral: boolean;
   flavour: string; cakeType: string; setup: 'Delivery' | 'Cake setup' | 'Self pickup'; deliveredBy: string;
   quantity: number; cakeWeight: string; cakeMessage: string; comment?: string; showComment?: boolean; amount: number; advancePaid: number; paymentMode?: OrderPaymentMode; payments?: OrderPayment[];
+  products?: OrderProduct[];
   deliveryAmount: number; deliveryMethod: 'Cab' | 'Delivery man' | 'Porter'; deliveryFeeType: 'Free' | 'Paid'; deliveryBookedBy: 'Client' | 'Us'; deliveryCost: number; extraExpenses: number; deliveryExpense?: number; deliveryExpenseSynced?: boolean; dueDate: string; status: OrderStatus;
+}
+
+export function isCakeProduct(type: string): boolean { return ['Regular cake', 'Custom cake', 'Theme cake', 'Tier cake'].includes(type); }
+export function orderProducts(order: CakeOrder): OrderProduct[] {
+  if (order.products?.length) return order.products;
+  const quantity = isCakeProduct(order.cakeType) ? Math.max(0.5, Number.parseFloat(order.cakeWeight) || 1) : Math.max(1, order.quantity || 1);
+  return [{ type: order.cakeType, quantity, unitPrice: order.amount / quantity, flavour: order.flavour || '', cakeMessage: order.cakeMessage || '', bouquetType: '', comment: '' }];
 }
 
 export interface ClientHistory {

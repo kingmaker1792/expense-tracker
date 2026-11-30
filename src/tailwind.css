@@ -1,0 +1,11 @@
+@import "tailwindcss/theme" layer(theme);
+@import "tailwindcss/utilities" layer(utilities);
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", sans-serif;
+  --color-brand-50: #f8f1fa;
+  --color-brand-100: #f0e5f7;
+  --color-brand-600: #7553a6;
+  --color-brand-700: #63428f;
+  --color-slate-950: #2d203f;
+}

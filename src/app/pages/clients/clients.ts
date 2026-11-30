@@ -1,12 +1,13 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { CakeOrder, ClientHistory, FirebaseDataService } from '../../firebase-data.service';
+import { CakeOrder, ClientHistory, FirebaseDataService, orderProducts } from '../../firebase-data.service';
 
 type ContactPickerNavigator = Navigator & { contacts?: { select(fields: string[], options: { multiple: boolean }): Promise<Array<{ name?: string[]; tel?: string[] }>> } };
 
 @Component({ selector: 'app-clients', imports: [RouterLink, ReactiveFormsModule], templateUrl: './clients.html' })
 export class Clients {
+  productSummary(order:CakeOrder):string { return orderProducts(order).map(item=>item.type).join(' + '); }
   private readonly fb=inject(FormBuilder); readonly data=inject(FirebaseDataService);
   readonly search=signal(''); readonly selectedKey=signal(''); readonly locationFilter=signal<'all'|'Inside complex'|'Outside complex'>('all'); readonly referralFilter=signal<'all'|'yes'|'no'>('all'); readonly range=signal<'all'|'current'|'3'|'6'|'12'>('all'); readonly repeatFilter=signal<'all'|'repeat'|'one-order'>('all'); readonly showForm=signal(false); readonly editing=signal<ClientHistory|null>(null); readonly deleteTarget=signal<ClientHistory|null>(null); readonly toast=signal('');
   readonly contactPickerSupported=typeof navigator!=='undefined' && !!(navigator as ContactPickerNavigator).contacts?.select;

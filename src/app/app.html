@@ -1,16 +1,16 @@
 @if (data.user()) {
-<div class="app-shell">
+<div class="app-shell font-sans">
   <aside class="sidebar">
-    <a class="brand" routerLink="/dashboard"><span class="brand-mark">PC</span><div><strong>The Perfect Cake Bakery</strong><small>Orders, clients & finances</small></div></a>
+    <a class="brand" routerLink="/dashboard"><span class="brand-mark">M</span><div><strong>Mannam Expense</strong><small>Bakery & home workspace</small></div></a>
     <nav aria-label="Main navigation">
-      <a routerLink="/dashboard" routerLinkActive="active"><span>⌂</span> Dashboard</a>
-      <a routerLink="/clients" routerLinkActive="active"><span>◎</span> Clients</a>
-      <a routerLink="/expenses" routerLinkActive="active"><span>₹</span> Expenses</a>
-      <a routerLink="/trips" routerLinkActive="active"><span>✈</span> Trips</a>
-      <a routerLink="/orders" routerLinkActive="active"><span>♢</span> Cake orders <b>{{ data.pendingOrders() }}</b></a>
-      <a routerLink="/festival-messages" routerLinkActive="active"><span>✦</span> Festival messages</a>
+      <a routerLink="/dashboard" routerLinkActive="active"><svg lucideLayoutDashboard></svg> Dashboard</a>
+      <a routerLink="/clients" routerLinkActive="active"><svg lucideUsersRound></svg> Clients</a>
+      <a routerLink="/expenses" routerLinkActive="active"><svg lucideReceiptIndianRupee></svg> Expenses</a>
+      <a routerLink="/trips" routerLinkActive="active"><svg lucidePlane></svg> Trips</a>
+      <a routerLink="/orders" routerLinkActive="active"><svg lucideCakeSlice></svg> Cake orders <b>{{ data.pendingOrders() }}</b></a>
+      <a routerLink="/festival-messages" routerLinkActive="active"><svg lucideSparkles></svg> Festival messages</a>
     </nav>
-    <button class="profile" (click)="signOut()" title="Sign out"><span>{{ (data.user()?.displayName || data.user()?.email || 'ME').slice(0,2).toUpperCase() }}</span><div><strong>{{ data.user()?.displayName || 'Family account' }}</strong><small>Sign out</small></div><i>↗</i></button>
+    <button class="profile" (click)="signOut()" title="Sign out"><span>{{ (data.user()?.displayName || data.user()?.email || 'ME').slice(0,2).toUpperCase() }}</span><div><strong>{{ data.user()?.displayName || 'Family account' }}</strong><small>Sign out</small></div><svg lucideLogOut></svg></button>
   </aside>
   <main>
     @if (data.loading()) {<div class="backend-banner loading"><span></span>Connecting to Firebase…</div>}
@@ -18,15 +18,15 @@
     <router-outlet />
   </main>
   <nav class="bottom-nav" aria-label="Mobile navigation">
-    <a routerLink="/dashboard" routerLinkActive="active"><span>⌂</span>Home</a>
-    <a routerLink="/clients" routerLinkActive="active"><span>◎</span>Clients</a>
-    <a routerLink="/expenses" routerLinkActive="active"><span>₹</span>Expenses</a>
-    <a routerLink="/trips" routerLinkActive="active"><span>✈</span>Trips</a>
-    <a routerLink="/orders" routerLinkActive="active"><span>♢</span>Orders</a>
-    <a routerLink="/festival-messages" routerLinkActive="active"><span>✦</span>Offers</a>
+    <a routerLink="/dashboard" routerLinkActive="active"><svg lucideLayoutDashboard></svg>Home</a>
+    <a routerLink="/clients" routerLinkActive="active"><svg lucideUsersRound></svg>Clients</a>
+    <a routerLink="/expenses" routerLinkActive="active"><svg lucideReceiptIndianRupee></svg>Expenses</a>
+    <a routerLink="/trips" routerLinkActive="active"><svg lucidePlane></svg>Trips</a>
+    <a routerLink="/orders" routerLinkActive="active"><svg lucideCakeSlice></svg>Orders</a>
+    <a routerLink="/festival-messages" routerLinkActive="active"><svg lucideSparkles></svg>Offers</a>
   </nav>
 </div>
 } @else {
   <router-outlet />
 }
-@if (!data.authReady() || data.operationLoading() || (data.user() && data.loading())) {<div class="api-loader" role="status" aria-live="polite"><div><span class="loader-ring"></span><strong>{{ data.operationLoading() ? data.loadingMessage() : data.authReady() ? 'Loading your data…' : 'Checking your session…' }}</strong><small>Please wait a moment</small></div></div>}
+@if (!data.authReady() || data.operationLoading()) {<div class="api-loader" role="status" aria-live="polite"><div><span class="loader-ring"></span><strong>{{ data.operationLoading() ? data.loadingMessage() : 'Checking your session…' }}</strong><small>Please wait a moment</small></div></div>}
