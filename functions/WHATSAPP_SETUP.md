@@ -20,7 +20,7 @@ The new module is local only. No WhatsApp Functions, Firestore rules, or Hosting
 
    The `recipients` and `templateName` fields are for the existing internal order reminder functions, which stay off unless `remindersEnabled` is explicitly true. The new management module uses `testRecipients` to block all other numbers while in test mode.
 
-4. After deployment is approved, deploy the WhatsApp Functions with the Firebase CLI, then register the `whatsappWebhook` HTTPS callback URL and the same verification token in Meta's webhook settings. Subscribe to WhatsApp message events. The callback URL is shown in the API settings page after deployment.
+4. Register `https://whatsappwebhook-sat6c3baaq-el.a.run.app` as the callback URL and the same verification token in Meta's webhook settings. Subscribe to WhatsApp message events. This deployed URL has passed a live verification challenge test.
 5. Deploy the updated local Firestore rules with `npm run deploy:firebase:rules`, and Hosting with `npm run deploy:firebase:hosting`, only after approval. `firestore.rules` is deliberately gitignored because it contains the private family access allowlist. Preserve the resident dashboard rules when updating it.
 6. Sign in as Manmohan to test the connection, send the built in `hello_world` test template, sync approved templates, record the recipient's consent, and inspect WhatsApp Records and webhook status updates. Enable integration only after this test succeeds. Production mode should be selected only after test completion and a production sender is configured.
 

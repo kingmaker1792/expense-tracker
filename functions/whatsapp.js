@@ -98,7 +98,7 @@ module.exports = (db, secret) => {
   const whatsappGetSettings = plainCallable(async request => {
     requireStaff(request);
     const data = settingsData(await settingsRef.get());
-    return { ...data, callbackUrl: `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/whatsappWebhook` };
+    return { ...data, callbackUrl: 'https://whatsappwebhook-sat6c3baaq-el.a.run.app' };
   });
   const whatsappSaveSettings = plainCallable(async request => {
     requireStaff(request, true);

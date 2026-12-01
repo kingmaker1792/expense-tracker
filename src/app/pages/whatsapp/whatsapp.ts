@@ -13,7 +13,7 @@ const FESTIVALS=['Diwali','Holi','Durga Puja','Dussehra','Eid','Christmas','New 
 export class WhatsApp implements OnInit {
   readonly data=inject(FirebaseDataService); readonly api=inject(WhatsAppService); readonly route=inject(ActivatedRoute);
   readonly nav=NAV; readonly festivals=FESTIVALS; readonly tab=signal('dashboard'); readonly busy=signal(false); readonly notice=signal('');
-  readonly settings=signal<WhatsAppSettings>({enabled:false,mode:'test',deliveryEnabled:false,dailyBudget:0,monthlyBudget:0,utilityRate:0,marketingRate:0,currency:'INR',callbackUrl:'https://asia-south1-cognylync.cloudfunctions.net/whatsappWebhook'});
+  readonly settings=signal<WhatsAppSettings>({enabled:false,mode:'test',deliveryEnabled:false,dailyBudget:0,monthlyBudget:0,utilityRate:0,marketingRate:0,currency:'INR',callbackUrl:'https://whatsappwebhook-sat6c3baaq-el.a.run.app'});
   readonly templates=signal<WhatsAppTemplate[]>([]); readonly messages=signal<WhatsAppMessage[]>([]); readonly campaigns=signal<Array<{id:string;name:string;status:string;queued:number;skipped:number;festival:string}>>([]);
   readonly incoming=signal<WhatsAppIncoming[]>([]);
   readonly selectedClient=signal(''); readonly selectedTemplate=signal(''); readonly parameters=signal(''); readonly scheduledAt=signal(''); readonly selectedIds=signal<string[]>([]); readonly clientSearch=signal('');
