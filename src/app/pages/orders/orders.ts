@@ -92,12 +92,18 @@ export class Orders {
     customer: ['', Validators.required], phone: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(20)]], address: [''], occasion: ['', Validators.required], occasionCustom: [''],
     flavour: [''], cakeType: [''], setup: ['Self pickup' as CakeOrder['setup'], Validators.required], deliveredBy: [''], deliveryMethod: ['Cab' as CakeOrder['deliveryMethod'], Validators.required], deliveryFeeType: ['Paid' as CakeOrder['deliveryFeeType'], Validators.required], deliveryBookedBy: ['Client' as CakeOrder['deliveryBookedBy'], Validators.required], deliveryCost: [0, Validators.min(0)],
     quantity: [1, [Validators.required, Validators.min(1)]], cakeWeight: [''], cakeMessage: [''], comment: ['', Validators.maxLength(1000)], showComment: [false],
-    amount: [null as number | null, [Validators.required, Validators.min(0.01)]], advancePaid: [0, Validators.min(0)], paymentMode: ['' as OrderPaymentMode | '', Validators.required], paymentDate: [this.today(), Validators.required], deliveryAmount: [0, Validators.min(0)], extraExpenses: [0, Validators.min(0)], deliveryExpense: [null as number | null, Validators.min(0)], deliveryExpenseDate: [this.today(), Validators.required], deliveryExpenseMode: ['GPay', Validators.required], deliveryExpensePaidBy: ['Sonam', Validators.required],
+    amount: [null as number | null, [Validators.required, Validators.min(0.01)]], advancePaid: [0, Validators.min(0)], paymentMode: ['' as OrderPaymentMode | ''], paymentDate: [this.today()], deliveryAmount: [0, Validators.min(0)], extraExpenses: [0, Validators.min(0)], deliveryExpense: [null as number | null, Validators.min(0)], deliveryExpenseDate: [this.today(), Validators.required], deliveryExpenseMode: ['GPay', Validators.required], deliveryExpensePaidBy: ['Sonam', Validators.required],
     dueDate: [this.today(), Validators.required], status: ['Confirmed' as OrderStatus, Validators.required],
     location: ['Outside complex' as CakeOrder['location'], Validators.required], residentReferral: [false],
   });
   readonly paymentForm = this.fb.nonNullable.group({ amount: [0, [Validators.required, Validators.min(0.01)]], date: [this.today(), Validators.required], type: ['Delivery' as OrderPayment['type'], Validators.required], mode: ['' as OrderPaymentMode | '', Validators.required] });
   readonly deliveryExpenseForm = this.fb.nonNullable.group({ amount: [null as number | null, [Validators.required, Validators.min(0)]], date: [this.today(), Validators.required], paymentMode: ['GPay', Validators.required], paidBy: ['Sonam', Validators.required] });
+
+  paymentChangeAmount():number {
+    const previous=this.editingId()?this.data.orders().find(order=>order.id===this.editingId())?.advancePaid??0:0;
+    return Number(this.form.controls.advancePaid.value??0)-previous;
+  }
+  needsPaymentDetails():boolean { return this.paymentChangeAmount()!==0; }
 
   async save(): Promise<void> {
     this.productsTouched.set(true);
@@ -111,7 +117,7 @@ export class Orders {
     const deliveryNeedsCost=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'&&(v.deliveryMethod==='Delivery man'||v.deliveryBookedBy==='Us');
     if (this.form.invalid || !validProducts || (v.occasion==='Other' && !v.occasionCustom.trim()) || (v.setup !== 'Self pickup' && !v.address.trim()) || (v.setup === 'Delivery' && (!v.deliveredBy.trim() || (deliveryNeedsCost && Number(v.deliveryCost)<=0)))) { this.form.markAllAsTouched(); this.scrollToFirstInvalid(); this.notify('Please complete the highlighted fields.', true); return; }
     const trackedDeliveryCost=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'?Number(v.deliveryCost):0; const includedDeliveryAmount=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'&&(v.deliveryMethod==='Delivery man'||v.deliveryBookedBy==='Us')?trackedDeliveryCost:0; const total=Number(v.amount)+includedDeliveryAmount; const paid=Number(v.advancePaid); if(paid>total){this.notify('Paid amount cannot exceed the order total.',true);return;} const status:OrderStatus = (v.status === 'Delivered' || v.status === 'Closed') ? (paid >= total ? 'Closed' : 'Delivered') : v.status;
-    const id=this.editingId(); const previous=id?this.data.orders().find(order=>order.id===id):undefined; const payments:OrderPayment[]=[...(previous?.payments??[])]; const change=paid-(previous?.advancePaid??0); if(change!==0)payments.push({id:crypto.randomUUID(),amount:change,date:v.paymentDate,type:previous?'Correction':'Advance',mode:v.paymentMode as OrderPaymentMode}); const {paymentDate:_,deliveryExpenseDate:__,deliveryExpenseMode:___,deliveryExpensePaidBy:____,occasionCustom:_____,...orderValues}=v; const actualDeliveryExpense=v.setup==='Self pickup'?0:Number(v.deliveryExpense??0); const comment=v.comment.trim(); const record={ ...orderValues, occasion:v.occasion==='Other'?v.occasionCustom.trim():v.occasion, id:id??'', phone:v.phone.trim(), comment, showComment:!!comment&&v.showComment, amount:Number(v.amount), products:products.map(item=>({...item})), advancePaid:paid, payments, deliveryAmount:includedDeliveryAmount, deliveryCost:trackedDeliveryCost, deliveryMethod:v.setup==='Delivery'?v.deliveryMethod:'Delivery man', deliveryFeeType:v.setup==='Delivery'?v.deliveryFeeType:'Free', deliveryBookedBy:v.setup==='Delivery'&&v.deliveryMethod!=='Delivery man'&&v.deliveryFeeType==='Paid'?v.deliveryBookedBy:v.deliveryMethod==='Delivery man'&&v.deliveryFeeType==='Paid'?'Us':'Client', deliveredBy:v.setup==='Delivery'?v.deliveredBy:'', extraExpenses:Number(v.extraExpenses), deliveryExpense:actualDeliveryExpense, cakeType:firstProduct.type, flavour:firstProduct.flavour, cakeMessage:firstProduct.cakeMessage, quantity:Math.max(1,firstProduct.quantity), cakeWeight:isCakeProduct(firstProduct.type)?`${firstProduct.quantity} lb`:'', status } as CakeOrder;
+    const id=this.editingId(); const previous=id?this.data.orders().find(order=>order.id===id):undefined; const payments:OrderPayment[]=[...(previous?.payments??[])]; const change=paid-(previous?.advancePaid??0); if(change!==0)payments.push({id:crypto.randomUUID(),amount:change,date:v.paymentDate,type:previous?'Correction':'Advance',mode:v.paymentMode as OrderPaymentMode}); const {paymentDate:_,paymentMode:__,deliveryExpenseDate:___,deliveryExpenseMode:____,deliveryExpensePaidBy:_____,occasionCustom:______,...orderValues}=v; const actualDeliveryExpense=v.setup==='Self pickup'?0:Number(v.deliveryExpense??0); const comment=v.comment.trim(); const savedPaymentMode=change!==0?v.paymentMode:previous?.paymentMode; const record={ ...orderValues, ...(savedPaymentMode?{paymentMode:savedPaymentMode}:{}), occasion:v.occasion==='Other'?v.occasionCustom.trim():v.occasion, id:id??'', phone:v.phone.trim(), comment, showComment:!!comment&&v.showComment, amount:Number(v.amount), products:products.map(item=>({...item})), advancePaid:paid, payments, deliveryAmount:includedDeliveryAmount, deliveryCost:trackedDeliveryCost, deliveryMethod:v.setup==='Delivery'?v.deliveryMethod:'Delivery man', deliveryFeeType:v.setup==='Delivery'?v.deliveryFeeType:'Free', deliveryBookedBy:v.setup==='Delivery'&&v.deliveryMethod!=='Delivery man'&&v.deliveryFeeType==='Paid'?v.deliveryBookedBy:v.deliveryMethod==='Delivery man'&&v.deliveryFeeType==='Paid'?'Us':'Client', deliveredBy:v.setup==='Delivery'?v.deliveredBy:'', extraExpenses:Number(v.extraExpenses), deliveryExpense:actualDeliveryExpense, cakeType:firstProduct.type, flavour:firstProduct.flavour, cakeMessage:firstProduct.cakeMessage, quantity:Math.max(1,firstProduct.quantity), cakeWeight:isCakeProduct(firstProduct.type)?`${firstProduct.quantity} lb`:'', status } as CakeOrder;
     const expense:DeliveryExpenseInput|undefined=(status==='Delivered'||status==='Closed')&&v.setup!=='Self pickup'?{amount:actualDeliveryExpense,date:v.deliveryExpenseDate,paymentMode:v.deliveryExpenseMode,paidBy:v.deliveryExpensePaidBy}:undefined;
     try { if(id) await this.data.updateOrder(record,expense); else { const {id:_,...newOrder}=record; await this.data.addOrder(newOrder,expense); } this.notify(id ? 'Order updated successfully.' : 'Cake order added successfully.'); this.closeForm(); } catch { this.notify('Unable to save order. Check Firebase access.', true); }
   }
@@ -122,7 +128,7 @@ export class Orders {
     this.products.set(order ? orderProducts(order).map(item=>({...item})) : []);
     this.productsTouched.set(false);
     const savedExpense=order?this.deliveryExpenseRecord(order):undefined;
-    this.form.reset(order?{...order,occasion:this.occasionOptions.includes(order.occasion)?order.occasion:'Other',occasionCustom:this.occasionOptions.includes(order.occasion)?'':order.occasion,paymentMode:order.paymentMode??'Online',deliveryExpense:order.status==='Delivered'||order.status==='Closed'?savedExpense?.amount??this.deliveryExpenseValue(order):null,deliveryExpenseDate:savedExpense?.date??this.today(),deliveryExpenseMode:savedExpense?.paymentMode??'GPay',deliveryExpensePaidBy:savedExpense?.paidBy??'Sonam',paymentDate:this.today()}:this.defaults());
+    this.form.reset(order?{...order,occasion:this.occasionOptions.includes(order.occasion)?order.occasion:'Other',occasionCustom:this.occasionOptions.includes(order.occasion)?'':order.occasion,paymentMode:'',deliveryExpense:order.status==='Delivered'||order.status==='Closed'?savedExpense?.amount??this.deliveryExpenseValue(order):null,deliveryExpenseDate:savedExpense?.date??this.today(),deliveryExpenseMode:savedExpense?.paymentMode??'GPay',deliveryExpensePaidBy:savedExpense?.paidBy??'Sonam',paymentDate:this.today()}:this.defaults());
     this.previousFormStatus.set(order?.status??'Confirmed');
     this.refreshRequiredFields();
     this.clientMode.set(order?'new':this.data.clients().length?'existing':'new');
@@ -132,7 +138,7 @@ export class Orders {
   private focusOrderDialog():void { requestAnimationFrame(()=>document.querySelector<HTMLElement>('.order-editor-close')?.focus({preventScroll:true})); }
   onFormStatusChange():void {const status=this.form.controls.status.value;if(status==='Delivered'&&this.form.controls.setup.value!=='Self pickup'&&this.previousFormStatus()!=='Delivered'&&this.previousFormStatus()!=='Closed'){this.openFormDeliveryExpensePrompt();return;}this.previousFormStatus.set(status);this.refreshRequiredFields();}
   canSelectClosed():boolean {return this.data.orders().some(order=>order.id===this.editingId()&&order.status==='Closed');}
-  private openFormDeliveryExpensePrompt():void {const v=this.form.getRawValue();this.deliveryExpenseForm.reset({amount:v.deliveryExpense,date:v.deliveryExpenseDate,paymentMode:v.deliveryExpenseMode,paidBy:v.deliveryExpensePaidBy});this.formDeliveryExpensePrompt.set(true);}
+  private openFormDeliveryExpensePrompt():void {const v=this.form.getRawValue();this.deliveryExpenseForm.reset({amount:v.deliveryExpense,date:v.deliveryExpenseDate,paymentMode:v.deliveryExpenseMode,paidBy:v.deliveryExpensePaidBy});this.refreshDeliveryExpenseRequiredFields();this.formDeliveryExpensePrompt.set(true);}
   closeDeliveryExpensePrompt():void {if(this.formDeliveryExpensePrompt()){this.form.controls.status.setValue(this.previousFormStatus());this.formDeliveryExpensePrompt.set(false);this.refreshRequiredFields();}this.deliveryExpenseTarget.set(null);}
   onOrderDialogKeydown(event:KeyboardEvent):void {
     if(event.key==='Escape'&&!this.deliveryModal()){event.preventDefault();this.closeForm();return;}
@@ -172,6 +178,23 @@ export class Orders {
     required('deliveryExpense',this.needsDeliveryExpense(v.setup,v.deliveryMethod) && (v.status==='Delivered'||v.status==='Closed'));
     this.form.controls.deliveryCost.setValidators(v.setup==='Delivery'&&v.deliveryFeeType==='Paid'&&(v.deliveryMethod==='Delivery man'||v.deliveryBookedBy==='Us')?[Validators.required,Validators.min(1)]:[Validators.min(0)]);
     this.form.controls.deliveryCost.updateValueAndValidity({emitEvent:false});
+    const recordingPayment=this.needsPaymentDetails();
+    this.form.controls.paymentMode.setValidators(recordingPayment?[Validators.required]:[]);
+    this.form.controls.paymentMode.updateValueAndValidity({emitEvent:false});
+    this.form.controls.paymentDate.setValidators(recordingPayment?[Validators.required]:[]);
+    this.form.controls.paymentDate.updateValueAndValidity({emitEvent:false});
+    const expensePaidByUs=v.setup!=='Self pickup'&&(v.status==='Delivered'||v.status==='Closed')&&Number(v.deliveryExpense??0)>0;
+    for(const name of ['deliveryExpenseDate','deliveryExpenseMode','deliveryExpensePaidBy'] as const){
+      this.form.controls[name].setValidators(expensePaidByUs?[Validators.required]:[]);
+      this.form.controls[name].updateValueAndValidity({emitEvent:false});
+    }
+  }
+  refreshDeliveryExpenseRequiredFields():void {
+    const expensePaidByUs=Number(this.deliveryExpenseForm.controls.amount.value??0)>0;
+    for(const name of ['date','paymentMode','paidBy'] as const){
+      this.deliveryExpenseForm.controls[name].setValidators(expensePaidByUs?[Validators.required]:[]);
+      this.deliveryExpenseForm.controls[name].updateValueAndValidity({emitEvent:false});
+    }
   }
   private scrollToFirstInvalid():void {
     requestAnimationFrame(()=>{
@@ -184,7 +207,7 @@ export class Orders {
   onDeliveryFeeTypeChange():void { if(this.form.controls.deliveryFeeType.value==='Free'){ this.form.controls.deliveryCost.setValue(0); this.form.controls.deliveryBookedBy.setValue('Client'); } this.refreshRequiredFields(); }
   onDeliveryBookingChange():void { if(this.form.controls.deliveryBookedBy.value==='Client' && this.form.controls.deliveryCost.value<0) this.form.controls.deliveryCost.setValue(0); this.refreshRequiredFields(); }
   confirmDelivery():void { const paid=this.form.controls.deliveryFeeType.value==='Paid'; const needsCost=paid&&(this.form.controls.deliveryMethod.value==='Delivery man'||this.form.controls.deliveryBookedBy.value==='Us'); this.refreshRequiredFields(); if(!this.form.controls.deliveredBy.value.trim() || (needsCost&&this.form.controls.deliveryCost.value<=0)){ this.form.controls.deliveredBy.markAsTouched();this.form.controls.deliveryCost.markAsTouched();this.notify('Add who is delivering and the delivery cost when required.',true); return; } this.deliveryModal.set(false); }
-  openPayment(order:CakeOrder):void {this.paymentTarget.set(order);this.paymentForm.reset({amount:this.balance(order),date:this.today(),type:order.status==='Delivered'?'Delivery':'Advance',mode:''});}
+  openPayment(order:CakeOrder):void {this.paymentTarget.set(order);this.paymentForm.reset({amount:this.balance(order),date:this.today(),type:order.status==='Delivered'?'Closing':order.status==='Ready'?'Delivery':'Advance',mode:''});}
   async recordPayment():Promise<void> {const order=this.paymentTarget();const value=this.paymentForm.getRawValue();if(!order||this.paymentForm.invalid||value.amount>this.balance(order)){this.paymentForm.markAllAsTouched();this.notify('Enter a valid amount, date and payment mode.',true);return;}try{await this.data.recordOrderPayment(order.id,{id:crypto.randomUUID(),amount:Number(value.amount),date:value.date,type:value.type,mode:value.mode as OrderPaymentMode});this.paymentTarget.set(null);this.notify(value.amount===this.balance(order)&&order.status==='Delivered'?'Payment recorded. Order closed.':'Payment recorded.');}catch{this.notify('Unable to record payment. Check the latest balance.',true);}}
   paymentTimeline(order:CakeOrder):OrderPayment[] {return [...(order.payments??[])].sort((a,b)=>a.date.localeCompare(b.date));}
   earlierPaid(order:CakeOrder):number {return Math.max(0,order.advancePaid-(order.payments??[]).reduce((sum,payment)=>sum+payment.amount,0));}
@@ -216,6 +239,7 @@ export class Orders {
   }
   async confirmDeliveryExpense():Promise<void> {
     const order=this.deliveryExpenseTarget(); const value=this.deliveryExpenseForm.getRawValue();
+    this.refreshDeliveryExpenseRequiredFields();
     if(this.deliveryExpenseForm.invalid||value.amount===null){this.deliveryExpenseForm.markAllAsTouched();return;}
     if(this.formDeliveryExpensePrompt()){this.form.patchValue({deliveryExpense:Number(value.amount),deliveryExpenseDate:value.date,deliveryExpenseMode:value.paymentMode,deliveryExpensePaidBy:value.paidBy});this.formDeliveryExpensePrompt.set(false);this.previousFormStatus.set('Delivered');this.refreshRequiredFields();return;}
     if(!order)return;
@@ -225,6 +249,7 @@ export class Orders {
   openDeliveryExpense(order:CakeOrder):void {
     const saved=this.deliveryExpenseRecord(order);
     this.deliveryExpenseForm.reset({amount:saved?.amount??((order.status==='Delivered'||order.status==='Closed')?this.deliveryExpenseValue(order):null),date:saved?.date??this.today(),paymentMode:saved?.paymentMode??'GPay',paidBy:saved?.paidBy??'Sonam'});
+    this.refreshDeliveryExpenseRequiredFields();
     this.deliveryExpenseTarget.set(order);
   }
   total(o:{amount:number;deliveryAmount:number}):number { return o.amount+o.deliveryAmount; }

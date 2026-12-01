@@ -19,7 +19,7 @@ import {
 export type ExpenseType = 'cake' | 'home';
 export type OrderStatus = 'Confirmed' | 'In progress' | 'Ready' | 'Delivered' | 'Closed';
 export type OrderPaymentMode = 'Online' | 'Cash';
-export interface OrderPayment { id: string; amount: number; date: string; type: 'Advance' | 'Delivery' | 'Other' | 'Correction'; mode?: OrderPaymentMode; }
+export interface OrderPayment { id: string; amount: number; date: string; type: 'Advance' | 'Delivery' | 'Closing' | 'Other' | 'Correction'; mode?: OrderPaymentMode; }
 
 export interface Expense {
   id: string; name: string; amount: number; date: string; paymentMode: string; paidBy: string; type: ExpenseType; tripId?: string;
