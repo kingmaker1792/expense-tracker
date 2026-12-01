@@ -14,25 +14,46 @@ export class Orders {
   private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService);
   private readonly route = inject(ActivatedRoute);
   private modalReturnFocus:HTMLElement|null = null;
-  readonly weights = Array.from({ length: 60 }, (_, index) => `${(index + 1) / 2} lb`);
+  readonly weights = Array.from({ length: 60 }, (_, index) => (index + 1) / 2);
   readonly productTypes = ['Regular cake', 'Custom cake', 'Theme cake', 'Tier cake', 'Cupcake', 'Brownie', 'Dessert box', 'Hamper', 'Bouquet'];
   readonly occasionOptions = ['Birthday', 'Anniversary', 'Engagement', 'Wedding', 'Bachelorette', 'Baby shower', 'Bridal shower', 'Housewarming', 'Graduation', 'Farewell', 'Festival', 'Corporate event', 'Celebration', 'Other'];
   readonly products = signal<OrderProduct[]>([]);
   readonly productsTouched = signal(false);
-  readonly productTotal = computed(() => this.products().reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0));
+  readonly productTotal = computed(() => Math.round(this.products().reduce((sum, item) => sum + this.lineTotal(item), 0) * 100) / 100);
   isCakeProduct = isCakeProduct;
   orderProducts = orderProducts;
+  lineTotal(item: OrderProduct): number { return Math.round(Number(item.quantity || 0) * Number(item.unitPrice || 0) * 100) / 100; }
+  cakePricePerPound(item: OrderProduct): number { return Number(item.unitPrice || 0); }
   selectedProduct(type: string): boolean { return this.products().some(item => item.type === type); }
   toggleProduct(type: string, checked: boolean): void {
-    this.products.update(items => checked ? [...items, { type, quantity: 1, unitPrice: 0, flavour: '', cakeMessage: '', bouquetType: '', comment: '' }] : items.filter(item => item.type !== type));
+    this.products.update(items => checked ? [...items, { type, quantity: 1, unitPrice: 0, flavour: '', cakeMessage: '', bouquetType: '', hamperType: '', comment: '' }] : items.filter(item => item.type !== type));
   }
   updateProduct(type: string, field: keyof OrderProduct, value: string): void {
-    this.products.update(items => items.map(item => item.type === type ? { ...item, [field]: field === 'quantity' || field === 'unitPrice' ? Number(value) : value } : item));
+    this.products.update(items => items.map(item => {
+      if (item.type !== type) return item;
+      if (field === 'quantity' && isCakeProduct(type)) {
+        const quantity = Number(value);
+        return { ...item, quantity, unitPrice: quantity > 0 ? this.lineTotal(item) / quantity : 0 };
+      }
+      return { ...item, [field]: field === 'quantity' || field === 'unitPrice' ? Number(value) : value };
+    }));
+  }
+  updateCakePrice(type: string, value: string): void {
+    this.products.update(items => items.map(item => item.type === type ? { ...item, unitPrice: item.quantity > 0 ? Number(value) / item.quantity : 0 } : item));
   }
   productInvalid(item: OrderProduct): boolean {
-    return !Number.isFinite(item.quantity) || item.quantity <= 0 || (!isCakeProduct(item.type) && !Number.isInteger(item.quantity)) || !Number.isFinite(item.unitPrice) || item.unitPrice <= 0 || (isCakeProduct(item.type) && !item.flavour.trim()) || (item.type === 'Bouquet' && !item.bouquetType.trim());
+    return !Number.isFinite(item.quantity) || item.quantity <= 0 || (!isCakeProduct(item.type) && !Number.isInteger(item.quantity)) || !Number.isFinite(item.unitPrice) || item.unitPrice <= 0 || (isCakeProduct(item.type) && !item.flavour.trim()) || (item.type === 'Bouquet' && !item.bouquetType.trim()) || (item.type === 'Hamper' && !item.hamperType?.trim());
   }
   productSummary(order: CakeOrder): string { return orderProducts(order).map(item => item.type).join(' + '); }
+  productCsvDetails(order: CakeOrder): string {
+    return orderProducts(order).map(item => [
+      item.type,
+      isCakeProduct(item.type) ? `${item.quantity} lb` : `${item.quantity} items`,
+      `total ${this.lineTotal(item)}`,
+      `${item.unitPrice} ${isCakeProduct(item.type) ? 'per lb' : 'per item'}`,
+      item.flavour, item.cakeMessage, item.bouquetType, item.hamperType ?? '', item.comment,
+    ].filter(Boolean).join(' / ')).join('; ');
+  }
   readonly showForm = signal(false); readonly deliveryModal = signal(false); readonly editingId = signal<string|null>(null); readonly deleteTarget = signal<CakeOrder|null>(null); readonly paymentTarget = signal<CakeOrder|null>(null); readonly deliveryExpenseTarget = signal<CakeOrder|null>(null);
   readonly formDeliveryExpensePrompt = signal(false); readonly previousFormStatus = signal<OrderStatus>('Confirmed');
   readonly highlightedOrder = signal<string|null>(null);
@@ -47,7 +68,7 @@ export class Orders {
   readonly filtered = computed(() => {
     const exactMonth=this.selectedMonth(); const period=this.period(); const range=period==='all'||period==='active'||period==='overdue'||period==='custom'?null:this.periodRange(period); const q=this.orderSearch().trim().toLocaleLowerCase();
     return this.data.orders().filter(o => { if(exactMonth) return o.dueDate.startsWith(exactMonth); if(period==='active') return o.status!=='Closed'; if(period==='overdue')return this.isOverdue(o); if(period==='custom') return (!this.customStart()||o.dueDate>=this.customStart())&&(!this.customEnd()||o.dueDate<=this.customEnd()); if(!range) return true; const date = new Date(`${o.dueDate}T00:00:00`); return date >= range.start && date <= range.end; })
-      .filter(o => !q || `${o.customer} ${o.phone} ${o.occasion} ${orderProducts(o).map(item=>`${item.type} ${item.flavour} ${item.cakeMessage} ${item.bouquetType} ${item.comment}`).join(' ')}`.toLocaleLowerCase().includes(q))
+      .filter(o => !q || `${o.customer} ${o.phone} ${o.occasion} ${orderProducts(o).map(item=>`${item.type} ${item.flavour} ${item.cakeMessage} ${item.bouquetType} ${item.hamperType??''} ${item.comment}`).join(' ')}`.toLocaleLowerCase().includes(q))
       .filter(o=>this.locationFilter()==='all'||o.location===this.locationFilter())
       .filter(o=>this.referralFilter()==='all'||o.residentReferral===(this.referralFilter()==='yes'))
       .filter(o=>this.metricFilter()==='all'||this.metricFilter()==='value'||this.metricFilter()==='collected'&&o.advancePaid>0||this.metricFilter()==='due'&&this.balance(o)>0)
@@ -182,7 +203,7 @@ export class Orders {
   setColorFilter(color:Exclude<OrderColorFilter,'all'>):void {if(this.colorFilter()===color){this.clearFilters();return;}this.clearFilters();this.period.set('all');this.colorFilter.set(color);this.scrollToOrders();}
   clearFilters():void { this.period.set('current');this.selectedMonth.set('');this.filter.set('all');this.orderSearch.set('');this.customStart.set('');this.customEnd.set('');this.locationFilter.set('all');this.referralFilter.set('all');this.metricFilter.set('all');this.colorFilter.set('all'); }
   private scrollToOrders():void { setTimeout(()=>document.querySelector('.data-panel')?.scrollIntoView({behavior:'smooth',block:'start'})); }
-  exportOrders():void { const rows=this.filtered().map(order=>[order.dueDate,order.customer,order.phone,this.productSummary(order),orderProducts(order).map(item=>[item.type,item.quantity,item.unitPrice,item.flavour,item.cakeMessage,item.bouquetType,item.comment].join(" / ")).join("; "),order.setup,order.deliveryMethod,order.deliveryFeeType,order.deliveryBookedBy,order.deliveryCost,order.deliveryAmount,this.deliveryExpenseValue(order),this.total(order),order.advancePaid,this.balance(order),order.status,order.paymentMode??'Online',order.comment??'',order.showComment?'Yes':'No']); this.downloadCsv(`mannam-orders-${this.today()}.csv`,[['Date','Customer','Phone','Products','Product details','Fulfilment','Delivery method','Free/Paid','Booked by','Tracked delivery cost','Delivery income','Delivery/setup expense','Total','Paid','Due','Status','Payment mode','Comment','Show comment on card'],...rows]); }
+  exportOrders():void { const rows=this.filtered().map(order=>[order.dueDate,order.customer,order.phone,this.productSummary(order),this.productCsvDetails(order),order.setup,order.deliveryMethod,order.deliveryFeeType,order.deliveryBookedBy,order.deliveryCost,order.deliveryAmount,this.deliveryExpenseValue(order),this.total(order),order.advancePaid,this.balance(order),order.status,order.paymentMode??'Online',order.comment??'',order.showComment?'Yes':'No']); this.downloadCsv(`mannam-orders-${this.today()}.csv`,[['Date','Customer','Phone','Products','Product details','Fulfilment','Delivery method','Free/Paid','Booked by','Tracked delivery cost','Delivery income','Delivery/setup expense','Total','Paid','Due','Status','Payment mode','Comment','Show comment on card'],...rows]); }
   async setStatus(id:string,e:Event):Promise<void> {
     const order=this.data.orders().find(item=>item.id===id); if(!order)return;
     const select=e.target as HTMLSelectElement; const requested=select.value as OrderStatus;

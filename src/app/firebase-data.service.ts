@@ -26,7 +26,7 @@ export interface Expense {
 }
 export interface DeliveryExpenseInput { amount: number; date: string; paymentMode: string; paidBy: string; }
 export interface Trip { id: string; name: string; destination: string; startDate: string; endDate: string; notes: string; }
-export interface OrderProduct { type: string; quantity: number; unitPrice: number; flavour: string; cakeMessage: string; bouquetType: string; comment: string; }
+export interface OrderProduct { type: string; quantity: number; unitPrice: number; flavour: string; cakeMessage: string; bouquetType: string; hamperType?: string; comment: string; }
 
 export interface CakeOrder {
   id: string; customer: string; phone: string; address: string; occasion: string;
@@ -41,7 +41,7 @@ export function isCakeProduct(type: string): boolean { return ['Regular cake', '
 export function orderProducts(order: CakeOrder): OrderProduct[] {
   if (order.products?.length) return order.products;
   const quantity = isCakeProduct(order.cakeType) ? Math.max(0.5, Number.parseFloat(order.cakeWeight) || 1) : Math.max(1, order.quantity || 1);
-  return [{ type: order.cakeType, quantity, unitPrice: order.amount / quantity, flavour: order.flavour || '', cakeMessage: order.cakeMessage || '', bouquetType: '', comment: '' }];
+  return [{ type: order.cakeType, quantity, unitPrice: order.amount / quantity, flavour: order.flavour || '', cakeMessage: order.cakeMessage || '', bouquetType: '', hamperType: '', comment: '' }];
 }
 
 export interface ClientHistory {
