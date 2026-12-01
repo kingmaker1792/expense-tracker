@@ -51,6 +51,7 @@ export interface ClientHistory {
 
 export interface ClientProfile {
   id: string; name: string; phone: string; address: string; location: 'Inside complex' | 'Outside complex'; residentReferral: boolean; hidden: boolean;
+  whatsappPhone?: string; whatsappConsent?: { optedIn: boolean; delivery: boolean; marketing: boolean; optedOut: boolean; source: string; date: string };
 }
 
 export interface MessageTemplate {
@@ -181,16 +182,16 @@ export class FirebaseDataService {
       const db = await this.getDb();
       const hiddenMatch = this.clientProfiles().find(profile => profile.hidden && this.clientKey(profile.name, profile.phone) === this.clientKey(client.name, client.phone));
       const data = { ...client, hidden: false };
-      if (hiddenMatch) await setDoc(doc(db, 'clients', hiddenMatch.id), data); else await addDoc(collection(db, 'clients'), data);
+      if (hiddenMatch) await setDoc(doc(db, 'clients', hiddenMatch.id), data, { merge: true }); else await addDoc(collection(db, 'clients'), data);
     });
   }
   async updateClient(client: Pick<ClientProfile, 'id' | 'name' | 'phone' | 'address' | 'location' | 'residentReferral'>): Promise<void> {
-    await this.runOperation('Updating client…', async () => { const db = await this.getDb(); const { id, ...data } = client; await setDoc(doc(db, 'clients', id), { ...data, hidden: false }); });
+    await this.runOperation('Updating client…', async () => { const db = await this.getDb(); const { id, ...data } = client; await setDoc(doc(db, 'clients', id), { ...data, hidden: false }, { merge: true }); });
   }
   async hideClient(client: Pick<ClientHistory, 'profileId' | 'name' | 'phone' | 'address' | 'location' | 'residentReferral'>): Promise<void> {
     await this.runOperation('Removing client…', async () => {
       const db = await this.getDb(); const data = { name: client.name, phone: client.phone, address: client.address, location:client.location, residentReferral:client.residentReferral, hidden: true };
-      if (client.profileId) await setDoc(doc(db, 'clients', client.profileId), data); else await addDoc(collection(db, 'clients'), data);
+      if (client.profileId) await setDoc(doc(db, 'clients', client.profileId), data, { merge: true }); else await addDoc(collection(db, 'clients'), data);
     });
   }
 

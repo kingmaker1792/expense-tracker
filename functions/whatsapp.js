@@ -1,0 +1,286 @@
+const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { FieldValue } = require('firebase-admin/firestore');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+
+const REGION = 'asia-south1';
+const ADMIN = 'manmohan531993@gmail.com';
+const STAFF = new Set([ADMIN, 'sonamagarwal463@gmail.com']);
+const DEFAULTS = { enabled: false, mode: 'test', deliveryEnabled: false, dailyBudget: 0, monthlyBudget: 0, utilityRate: 0, marketingRate: 0, currency: 'INR' };
+
+function phone(value) {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) digits = `91${digits.slice(1)}`;
+  return /^\d{11,15}$/.test(digits) ? digits : '';
+}
+function requireStaff(request, admin = false) {
+  const email = request.auth?.token?.email;
+  if (!request.auth?.token?.email_verified || !(admin ? email === ADMIN : STAFF.has(email))) throw new HttpsError('permission-denied', 'WhatsApp access is not allowed for this account.');
+  return email;
+}
+function secretConfig(secret) {
+  try { return JSON.parse(secret.value() || '{}'); } catch { return {}; }
+}
+function errorText(error) { return String(error?.message || error).slice(0, 240); }
+function localDay(date = new Date()) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date); }
+function hash(value) { return createHash('sha256').update(value).digest('hex'); }
+function signatureValid(rawBody, signature, appSecret) {
+  if (!appSecret || !Buffer.isBuffer(rawBody)) return false;
+  const expected = `sha256=${createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
+  return signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+}
+function templateBody(template, parameters) {
+  const body = (template.components || []).find(part => part.type === 'BODY')?.text || '';
+  return body.replace(/\{\{(\d+)\}\}/g, (_, index) => String(parameters[Number(index) - 1] || ''));
+}
+function settingsData(snapshot) { return { ...DEFAULTS, ...(snapshot.data() || {}) }; }
+
+module.exports = (db, secret) => {
+  const settingsRef = db.doc('whatsappSettings/main');
+  const messages = db.collection('whatsappMessages');
+  const templates = db.collection('whatsappTemplates');
+  const campaigns = db.collection('whatsappCampaigns');
+
+  async function meta(path, method = 'GET', body) {
+    const config = secretConfig(secret);
+    const version = /^v\d+\.\d+$/.test(config.graphVersion || '') ? config.graphVersion : 'v27.0';
+    if (!config.accessToken) throw new Error('Meta access token is missing from the Firebase secret.');
+    const response = await fetch(`https://graph.facebook.com/${version}/${path}`, {
+      method, headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(`Meta API ${result.error?.code || response.status}: ${result.error?.message || 'Request failed'}`);
+    return result;
+  }
+  async function eligible(clientId, category) {
+    const client = await db.doc(`clients/${clientId}`).get();
+    const data = client.data();
+    const number = phone(data?.whatsappPhone || data?.phone);
+    const consent = data?.whatsappConsent || {};
+    if (!client.exists || data.hidden || !number || consent.optedOut || !consent.optedIn || !consent.date || !consent.source) return null;
+    if (category === 'MARKETING' && !consent.marketing) return null;
+    if (category === 'UTILITY' && !consent.delivery) return null;
+    return { id: clientId, name: data.name, phone: number };
+  }
+  async function enqueue({ clientId, templateId, parameters = [], mediaUrl = '', scheduledAt, source = 'manual', orderId = '', campaignId = '', key = '' }, sender) {
+    const template = await templates.doc(String(templateId)).get();
+    const t = template.data();
+    if (!t || t.status !== 'APPROVED') throw new HttpsError('failed-precondition', 'Choose a Meta approved template.');
+    if (!['UTILITY', 'MARKETING', 'AUTHENTICATION'].includes(t.category)) throw new HttpsError('failed-precondition', 'Template category is unavailable.');
+    if (!Array.isArray(parameters) || parameters.length > 20 || parameters.some(value => typeof value !== 'string' || value.length > 1024)) throw new HttpsError('invalid-argument', 'Invalid template parameters.');
+    const headerFormat = (t.components || []).find(part => part.type === 'HEADER')?.format;
+    if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerFormat) && (!/^https:\/\/[^\s]+$/i.test(mediaUrl) || mediaUrl.length > 2000)) throw new HttpsError('invalid-argument', 'This template needs a public HTTPS media link.');
+    if (mediaUrl && !/^https:\/\/[^\s]+$/i.test(mediaUrl)) throw new HttpsError('invalid-argument', 'Media link must use HTTPS.');
+    const client = await eligible(String(clientId), t.category);
+    if (!client) throw new HttpsError('failed-precondition', 'Client has no valid number or matching WhatsApp consent.');
+    parameters = parameters.map(value => value.replaceAll('{{client_name}}', client.name));
+    const currentSettings = settingsData(await settingsRef.get());
+    if (currentSettings.mode === 'test' && !(secretConfig(secret).testRecipients || []).map(phone).includes(client.phone)) throw new HttpsError('failed-precondition', 'In test mode, this client must be an approved Meta test recipient.');
+    const due = scheduledAt ? new Date(scheduledAt) : new Date();
+    if (Number.isNaN(due.getTime()) || due.getTime() > Date.now() + 366 * 86400000) throw new HttpsError('invalid-argument', 'Invalid scheduled date.');
+    const ref = key ? messages.doc(hash(key)) : messages.doc();
+    const record = { clientId: client.id, clientName: client.name, phone: client.phone, templateId: template.id, templateName: t.name,
+      language: t.language, category: t.category, parameters, mediaUrl, headerFormat: headerFormat || '', content: templateBody(t, parameters), status: due.getTime() > Date.now() ? 'Scheduled' : 'Pending',
+      scheduledAt: due.toISOString(), createdAt: FieldValue.serverTimestamp(), source, orderId, campaignId, sentBy: sender,
+      estimatedCost: Number(t.category === 'MARKETING' ? currentSettings.marketingRate : currentSettings.utilityRate),
+      mode: currentSettings.mode, attempts: 0 };
+    if (key) { try { await ref.create(record); } catch (error) { if (error.code === 6) return ref.id; throw error; } }
+    else await ref.set(record);
+    return ref.id;
+  }
+
+  const callable = handler => onCall({ region: REGION, secrets: [secret], enforceAppCheck: false }, handler);
+  const plainCallable = handler => onCall({ region: REGION, enforceAppCheck: false }, handler);
+
+  const whatsappGetSettings = plainCallable(async request => {
+    requireStaff(request);
+    const data = settingsData(await settingsRef.get());
+    return { ...data, callbackUrl: `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/whatsappWebhook` };
+  });
+  const whatsappSaveSettings = plainCallable(async request => {
+    requireStaff(request, true);
+    const input = request.data || {};
+    const data = { enabled: input.enabled === true, mode: input.mode === 'production' ? 'production' : 'test', deliveryEnabled: input.deliveryEnabled === true,
+      dailyBudget: Number(input.dailyBudget) || 0, monthlyBudget: Number(input.monthlyBudget) || 0,
+      utilityRate: Number(input.utilityRate) || 0, marketingRate: Number(input.marketingRate) || 0, currency: 'INR', updatedAt: FieldValue.serverTimestamp() };
+    if ([data.dailyBudget, data.monthlyBudget, data.utilityRate, data.marketingRate].some(value => !Number.isFinite(value) || value < 0)) throw new HttpsError('invalid-argument', 'Budget and rates must be zero or more.');
+    await settingsRef.set(data, { merge: true });
+    return { ok: true };
+  });
+  const whatsappTestConnection = callable(async request => {
+    requireStaff(request, true);
+    const config = secretConfig(secret);
+    if (!/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set phoneNumberId in MANNAM_WHATSAPP_CONFIG.');
+    const result = await meta(`${config.phoneNumberId}?fields=display_phone_number,verified_name`);
+    return { number: result.display_phone_number, verifiedName: result.verified_name };
+  });
+  const whatsappSendTest = callable(async request => {
+    const sender = requireStaff(request, true);
+    const settings = settingsData(await settingsRef.get());
+    if (settings.mode !== 'test') throw new HttpsError('failed-precondition', 'Test sends are only available in test mode.');
+    const config = secretConfig(secret);
+    const recipient = phone(config.testRecipients?.[0]);
+    if (!recipient || !/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set a test recipient and test phone number ID in the Firebase secret.');
+    const ref = messages.doc();
+    await ref.set({ clientId: '', clientName: 'Meta test recipient', phone: recipient, templateId: '', templateName: 'hello_world', language: 'en_US', category: 'UTILITY', parameters: [], content: 'Meta hello_world test template', status: 'Processing', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(), source: 'test', orderId: '', campaignId: '', sentBy: sender, estimatedCost: 0, mode: 'test', attempts: 1 });
+    try {
+      const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: recipient, type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } });
+      await ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: localDay(), sentMonth: localDay().slice(0, 7) });
+      return { id: ref.id, recipientLastFour: recipient.slice(-4) };
+    } catch (error) { await ref.update({ status: 'Failed', failureReason: errorText(error) }); throw new HttpsError('unavailable', errorText(error)); }
+  });
+  const whatsappSyncTemplates = callable(async request => {
+    requireStaff(request, true);
+    const config = secretConfig(secret);
+    if (!/^\d+$/.test(String(config.wabaId || ''))) throw new HttpsError('failed-precondition', 'Set wabaId in MANNAM_WHATSAPP_CONFIG.');
+    let path = `${config.wabaId}/message_templates?fields=id,name,language,status,category,components&limit=100`;
+    let count = 0;
+    for (let page = 0; page < 10; page++) {
+      const result = await meta(path);
+      for (const item of result.data || []) {
+        await templates.doc(hash(`${item.name}|${item.language}`)).set({ ...item, syncedAt: FieldValue.serverTimestamp() }); count++;
+      }
+      if (!result.paging?.next) break;
+      const next = new URL(result.paging.next);
+      path = `${config.wabaId}/message_templates?${next.searchParams.toString()}`;
+    }
+    return { count };
+  });
+  const whatsappQueueMessage = callable(async request => {
+    const sender = requireStaff(request);
+    const settings = settingsData(await settingsRef.get());
+    if (!settings.enabled) throw new HttpsError('failed-precondition', 'WhatsApp integration is disabled.');
+    const id = await enqueue({ ...request.data, source: 'manual' }, sender);
+    return { id };
+  });
+  const whatsappQueueCampaign = callable(async request => {
+    const sender = requireStaff(request);
+    const settings = settingsData(await settingsRef.get());
+    if (!settings.enabled) throw new HttpsError('failed-precondition', 'WhatsApp integration is disabled.');
+    const { clientIds, templateId, parameters, mediaUrl, scheduledAt, name, festival } = request.data || {};
+    if (!Array.isArray(clientIds) || clientIds.length < 1 || clientIds.length > 500 || !name || String(name).length > 100) throw new HttpsError('invalid-argument', 'Select 1–500 clients and name this campaign.');
+    const ref = campaigns.doc();
+    await ref.set({ name: String(name).slice(0, 100), festival: String(festival || '').slice(0, 80), templateId, scheduledAt: scheduledAt || '', createdBy: sender, createdAt: FieldValue.serverTimestamp(), status: 'Queueing' });
+    let queued = 0; const errors = [];
+    for (const clientId of new Set(clientIds)) {
+      try { await enqueue({ clientId, templateId, parameters, mediaUrl, scheduledAt, source: 'campaign', campaignId: ref.id, key: `campaign:${ref.id}:${clientId}` }, sender); queued++; }
+      catch (error) { errors.push({ clientId, reason: errorText(error) }); }
+    }
+    await ref.update({ status: queued ? 'Queued' : 'Empty', queued, skipped: errors.length });
+    return { id: ref.id, queued, skipped: errors };
+  });
+  const whatsappCancelCampaign = plainCallable(async request => {
+    requireStaff(request);
+    const id = String(request.data?.id || ''); if (!id) throw new HttpsError('invalid-argument', 'Campaign ID is required.');
+    await campaigns.doc(id).update({ status: 'Cancelled' });
+    const snapshot = await messages.where('campaignId', '==', id).get();
+    for (const doc of snapshot.docs) if (['Pending', 'Scheduled'].includes(doc.data().status)) await doc.ref.update({ status: 'Cancelled' });
+    return { ok: true };
+  });
+  const whatsappRetryMessage = plainCallable(async request => {
+    requireStaff(request);
+    const ref = messages.doc(String(request.data?.id || ''));
+    await db.runTransaction(async tx => { const snap = await tx.get(ref); if (snap.data()?.status !== 'Failed') throw new HttpsError('failed-precondition', 'Only failed messages can be retried.'); tx.update(ref, { status: 'Pending', scheduledAt: new Date().toISOString(), failureReason: '' }); });
+    return { ok: true };
+  });
+  const whatsappUpdateConsent = plainCallable(async request => {
+    requireStaff(request);
+    const { clientId, optedIn, delivery, marketing, optedOut, source, whatsappPhone } = request.data || {};
+    if (!clientId || !source || String(source).length > 100 || (whatsappPhone && !phone(whatsappPhone))) throw new HttpsError('invalid-argument', 'Client, consent source and valid phone are required.');
+    const ref = db.doc(`clients/${clientId}`);
+    await ref.update({ whatsappPhone: phone(whatsappPhone), whatsappConsent: { optedIn: optedIn === true, delivery: delivery === true, marketing: marketing === true, optedOut: optedOut === true, source: String(source), date: new Date().toISOString() } });
+    return { ok: true };
+  });
+
+  async function processMessage(doc) {
+    const data = doc.data();
+    if (!['Pending', 'Scheduled'].includes(data.status) || Date.parse(data.scheduledAt) > Date.now()) return;
+    const settings = settingsData(await settingsRef.get());
+    if (!settings.enabled) return;
+    const config = secretConfig(secret);
+    if (!config.accessToken || !config.phoneNumberId || !config.wabaId) return;
+    const consent = await eligible(data.clientId, data.category);
+    if (!consent || consent.phone !== data.phone) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Client consent or number changed.' }); return; }
+    if (settings.mode === 'test' && !(config.testRecipients || []).map(phone).includes(data.phone)) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Recipient is not on the test list.' }); return; }
+    const day = localDay(); const month = day.slice(0, 7);
+    const daySpend = (await messages.where('sentDay', '==', day).get()).docs.reduce((sum, item) => sum + Number(item.data().estimatedCost || 0), 0);
+    const monthSpend = (await messages.where('sentMonth', '==', month).get()).docs.reduce((sum, item) => sum + Number(item.data().estimatedCost || 0), 0);
+    if ((settings.dailyBudget > 0 && daySpend + data.estimatedCost > settings.dailyBudget) || (settings.monthlyBudget > 0 && monthSpend + data.estimatedCost > settings.monthlyBudget)) return;
+    const claimed = await db.runTransaction(async tx => { const current = await tx.get(doc.ref); if (!['Pending', 'Scheduled'].includes(current.data()?.status)) return false; tx.update(doc.ref, { status: 'Processing', processingAt: FieldValue.serverTimestamp(), attempts: FieldValue.increment(1) }); return true; });
+    if (!claimed) return;
+    try {
+      const components = data.parameters.length ? [{ type: 'body', parameters: data.parameters.map(text => ({ type: 'text', text })) }] : [];
+      if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerFormat) && data.mediaUrl) components.unshift({ type: 'header', parameters: [{ type: data.headerFormat.toLowerCase(), [data.headerFormat.toLowerCase()]: { link: data.mediaUrl } }] });
+      const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: data.phone, type: 'template', template: { name: data.templateName, language: { code: data.language }, ...(components.length ? { components } : {}) } });
+      await doc.ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: day, sentMonth: month });
+    } catch (error) {
+      const attempts = (data.attempts || 0) + 1;
+      await doc.ref.update({ status: attempts >= 3 ? 'Failed' : 'Pending', scheduledAt: new Date(Date.now() + attempts * 60000).toISOString(), failureReason: errorText(error) });
+    }
+  }
+  const whatsappProcessQueue = onSchedule({ region: REGION, schedule: 'every 1 minutes', secrets: [secret], maxInstances: 1, timeoutSeconds: 540 }, async () => {
+    const snapshot = await messages.where('status', 'in', ['Pending', 'Scheduled']).limit(50).get();
+    for (const doc of snapshot.docs) await processMessage(doc);
+  });
+  const whatsappDeliveryAutomation = onDocumentUpdated({ region: REGION, document: 'orders/{orderId}', secrets: [secret] }, async event => {
+    const before = event.data?.before.data(); const after = event.data?.after.data();
+    if (!before || !after || !['Delivered', 'Closed'].includes(after.status) || ['Delivered', 'Closed'].includes(before.status)) return;
+    const settings = settingsData(await settingsRef.get()); if (!settings.enabled || !settings.deliveryEnabled || !settings.deliveryTemplateId) return;
+    const clients = await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
+    if (clients.empty) return;
+    const client = clients.docs[0];
+    try { await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters: [after.customer, event.params.orderId, localDay()], source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation'); }
+    catch (error) { await db.collection('whatsappAudit').add({ type: 'delivery_enqueue_failed', orderId: event.params.orderId, reason: errorText(error), at: FieldValue.serverTimestamp() }); }
+  });
+  const whatsappSetDeliveryTemplate = plainCallable(async request => {
+    requireStaff(request, true);
+    const ref = templates.doc(String(request.data?.id || '')); const snap = await ref.get();
+    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY') throw new HttpsError('failed-precondition', 'Choose an approved utility template.');
+    await settingsRef.set({ deliveryTemplateId: ref.id }, { merge: true }); return { ok: true };
+  });
+
+  const whatsappWebhook = onRequest({ region: REGION, secrets: [secret], cors: false }, async (req, res) => {
+    const config = secretConfig(secret);
+    if (req.method === 'GET') {
+      if (req.query['hub.mode'] === 'subscribe' && config.verifyToken && req.query['hub.verify_token'] === config.verifyToken) return res.status(200).send(String(req.query['hub.challenge'] || ''));
+      return res.sendStatus(403);
+    }
+    if (req.method !== 'POST' || !config.appSecret) return res.sendStatus(403);
+    const signature = String(req.get('x-hub-signature-256') || '');
+    if (!signatureValid(req.rawBody, signature, config.appSecret)) return res.sendStatus(403);
+    for (const entry of req.body?.entry || []) for (const change of entry.changes || []) {
+      for (const status of change.value?.statuses || []) {
+        const id = String(status.id || ''); if (!id) continue;
+        const eventKey = hash(`status:${id}:${status.status}:${status.timestamp}`);
+        const eventRef = db.doc(`whatsappWebhookEvents/${eventKey}`);
+        try { await eventRef.create({ kind: 'status', messageId: id, status: status.status, receivedAt: FieldValue.serverTimestamp() }); } catch (error) { if (error.code === 6) continue; throw error; }
+        const found = await messages.where('messageId', '==', id).limit(1).get();
+        if (found.empty) continue;
+        const rank = { 'API accepted': 0, Sent: 1, Delivered: 2, Read: 3, Failed: 4 };
+        const next = { sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Failed' }[status.status];
+        if (!next) continue;
+        const ref = found.docs[0].ref;
+        await db.runTransaction(async tx => { const current = await tx.get(ref); const previous = current.data()?.status; if (previous === 'Read' || (next !== 'Failed' && (rank[previous] || 0) >= rank[next])) return;
+          tx.update(ref, { status: next, [`${next.toLowerCase()}At`]: new Date(Number(status.timestamp) * 1000).toISOString(), ...(next === 'Failed' ? { failureReason: String(status.errors?.[0]?.title || 'Delivery failed').slice(0, 240) } : {}) }); });
+      }
+      for (const incoming of change.value?.messages || []) {
+        if (!incoming.id) continue;
+        const ref = db.doc(`whatsappIncoming/${hash(incoming.id)}`);
+        try { await ref.create({ messageId: incoming.id, from: phone(incoming.from), type: incoming.type || '', text: String(incoming.text?.body || '').slice(0, 5000), receivedAt: new Date(Number(incoming.timestamp) * 1000).toISOString() }); } catch (error) { if (error.code !== 6) throw error; }
+        if (/^(stop|unsubscribe|opt\s*out)$/i.test(String(incoming.text?.body || '').trim())) {
+          const number = phone(incoming.from);
+          for (const field of ['whatsappPhone', 'phone']) {
+            const matches = await db.collection('clients').where(field, '==', number).get();
+            for (const client of matches.docs) await client.ref.set({ whatsappConsent: { optedIn: false, delivery: false, marketing: false, optedOut: true, source: 'WhatsApp STOP', date: new Date().toISOString() } }, { merge: true });
+          }
+        }
+      }
+    }
+    return res.sendStatus(200);
+  });
+  return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
+};
+module.exports.helpers = { phone, templateBody, signatureValid, localDay };

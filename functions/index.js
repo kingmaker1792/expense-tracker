@@ -68,6 +68,9 @@ async function sendOnce(config, recipient, order, phase, targetDate) {
 }
 
 async function runReminders(phase) {
+  let rawConfig;
+  try { rawConfig = JSON.parse(whatsappConfig.value()); } catch { return; }
+  if (rawConfig.remindersEnabled !== true) return;
   const targetDate = reminderDate(phase);
   const snapshot = await db.collection('orders').where('dueDate', '==', targetDate).get();
   const orders = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(shouldRemind);
@@ -91,3 +94,5 @@ const options = { region: 'asia-south1', timeZone: 'Asia/Kolkata', secrets: [wha
 
 exports.remindTomorrowOrders = onSchedule({ ...options, schedule: '0 9 * * *' }, () => runReminders('day-before'));
 exports.remindTodayOrders = onSchedule({ ...options, schedule: '0 6 * * *' }, () => runReminders('day-of'));
+
+Object.assign(exports, require('./whatsapp')(db, whatsappConfig));

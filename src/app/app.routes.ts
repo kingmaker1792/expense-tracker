@@ -11,6 +11,8 @@ export const routes: Routes = [
   { path: 'orders', canActivate: [authGuard], loadComponent: () => import('./pages/orders/orders').then((m) => m.Orders) },
   { path: 'clients', canActivate: [authGuard], loadComponent: () => import('./pages/clients/clients').then((m) => m.Clients) },
   { path: 'festival-messages', canActivate: [authGuard], loadComponent: () => import('./pages/messages/messages').then((m) => m.Messages) },
+  { path: 'whatsapp/:section', canActivate: [authGuard], loadComponent: () => import('./pages/whatsapp/whatsapp').then((m) => m.WhatsApp) },
+  { path: 'whatsapp', pathMatch: 'full', redirectTo: 'whatsapp/dashboard' },
   { path: 'messages', pathMatch: 'full', redirectTo: 'festival-messages' },
   { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
   { path: '**', redirectTo: 'dashboard' },

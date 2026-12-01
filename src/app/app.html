@@ -9,6 +9,7 @@
       <a routerLink="/trips" routerLinkActive="active"><svg lucidePlane></svg> Trips</a>
       <a routerLink="/orders" routerLinkActive="active"><svg lucideCakeSlice></svg> Cake orders <b>{{ data.pendingOrders() }}</b></a>
       <a routerLink="/festival-messages" routerLinkActive="active"><svg lucideSparkles></svg> Festival messages</a>
+      <a routerLink="/whatsapp/dashboard" routerLinkActive="active"><svg lucideMessageCircle></svg> WhatsApp Management</a>
     </nav>
     <button class="profile" (click)="signOut()" title="Sign out"><span>{{ (data.user()?.displayName || data.user()?.email || 'ME').slice(0,2).toUpperCase() }}</span><div><strong>{{ data.user()?.displayName || 'Family account' }}</strong><small>Sign out</small></div><svg lucideLogOut></svg></button>
   </aside>
@@ -24,6 +25,7 @@
     <a routerLink="/trips" routerLinkActive="active"><svg lucidePlane></svg>Trips</a>
     <a routerLink="/orders" routerLinkActive="active"><svg lucideCakeSlice></svg>Orders</a>
     <a routerLink="/festival-messages" routerLinkActive="active"><svg lucideSparkles></svg>Offers</a>
+    <a routerLink="/whatsapp/dashboard" routerLinkActive="active"><svg lucideMessageCircle></svg>WhatsApp</a>
   </nav>
 </div>
 } @else {
