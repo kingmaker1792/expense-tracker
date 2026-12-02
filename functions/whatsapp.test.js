@@ -1,7 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { phone, templateBody, signatureValid, localDay } = require('./whatsapp').helpers;
+const { phone, templateBody, deliveredProductSummary, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
+
+test('rejects truncated or control-character Meta tokens before building an HTTP header', () => {
+  assert.equal(validAccessToken('\u0016'), false);
+  assert.equal(validAccessToken('EAA\n' + 'x'.repeat(80)), false);
+  assert.equal(validAccessToken('EAA' + 'x'.repeat(80)), true);
+});
 
 test('normalizes India client numbers and rejects incomplete ones', () => {
   assert.equal(phone('9903513996'), '919903513996');
@@ -10,6 +16,14 @@ test('normalizes India client numbers and rejects incomplete ones', () => {
 });
 test('previews approved template body with ordered parameters', () => {
   assert.equal(templateBody({ components: [{type:'BODY',text:'Dear {{1}}, order {{2}} is ready.'}] }, ['Sonam','AB12']), 'Dear Sonam, order AB12 is ready.');
+});
+test('describes every delivered product with its quantity', () => {
+  assert.equal(deliveredProductSummary({ products: [{ type: 'Regular cake', quantity: 1.5 }, { type: 'Hamper', quantity: 2 }] }), 'Regular cake (1.5 lb), Hamper (2 pcs)');
+  assert.equal(deliveredProductSummary({ cakeType: 'Cupcake', quantity: 12 }), 'Cupcake (12 pcs)');
+});
+test('accepts only the two delivery body variables', () => {
+  assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, thank you for ordering {{2}}.' }] }), true);
+  assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{3}}.' }] }), false);
 });
 test('verifies Meta signature against raw request bytes', () => {
   const raw = Buffer.from('{"entry":[]}');

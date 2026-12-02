@@ -16,13 +16,14 @@ function phone(value) {
   return /^\d{11,15}$/.test(digits) ? digits : '';
 }
 function requireStaff(request, admin = false) {
-  const email = request.auth?.token?.email;
+  const email = request.auth?.token?.email?.toLowerCase();
   if (!request.auth?.token?.email_verified || !(admin ? email === ADMIN : STAFF.has(email))) throw new HttpsError('permission-denied', 'WhatsApp access is not allowed for this account.');
   return email;
 }
 function secretConfig(secret) {
   try { return JSON.parse(secret.value() || '{}'); } catch { return {}; }
 }
+function validAccessToken(value) { return typeof value === 'string' && /^[\x21-\x7E]{40,}$/.test(value); }
 function errorText(error) { return String(error?.message || error).slice(0, 240); }
 function localDay(date = new Date()) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date); }
 function hash(value) { return createHash('sha256').update(value).digest('hex'); }
@@ -35,6 +36,25 @@ function templateBody(template, parameters) {
   const body = (template.components || []).find(part => part.type === 'BODY')?.text || '';
   return body.replace(/\{\{(\d+)\}\}/g, (_, index) => String(parameters[Number(index) - 1] || ''));
 }
+function deliveredProductSummary(order) {
+  const cakeTypes = new Set(['Regular cake', 'Custom cake', 'Theme cake', 'Tier cake']);
+  const products = Array.isArray(order.products) && order.products.length ? order.products : [{
+    type: order.cakeType || 'Order', quantity: cakeTypes.has(order.cakeType) ? Number.parseFloat(order.cakeWeight) : order.quantity,
+  }];
+  return products.map(product => {
+    const type = String(product.type || 'Item').trim().slice(0, 80);
+    const value = Number(product.quantity);
+    const quantity = Number.isFinite(value) && value > 0 ? Number(value.toFixed(2)) : 1;
+    return `${type} (${quantity} ${cakeTypes.has(type) ? 'lb' : 'pcs'})`;
+  }).join(', ').slice(0, 1000);
+}
+function matchesDeliveryTemplate(template) {
+  const components = template.components || [];
+  const body = components.find(part => part.type === 'BODY')?.text || '';
+  const indexes = [...body.matchAll(/\{\{(\d+)\}\}/g)].map(match => Number(match[1]));
+  return indexes.includes(1) && indexes.includes(2) && indexes.every(index => index === 1 || index === 2) &&
+    !components.some(part => part.type !== 'BODY' && /\{\{/.test(JSON.stringify(part)));
+}
 function settingsData(snapshot) { return { ...DEFAULTS, ...(snapshot.data() || {}) }; }
 
 module.exports = (db, secret) => {
@@ -46,13 +66,20 @@ module.exports = (db, secret) => {
   async function meta(path, method = 'GET', body) {
     const config = secretConfig(secret);
     const version = /^v\d+\.\d+$/.test(config.graphVersion || '') ? config.graphVersion : 'v27.0';
-    if (!config.accessToken) throw new Error('Meta access token is missing from the Firebase secret.');
-    const response = await fetch(`https://graph.facebook.com/${version}/${path}`, {
-      method, headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
-      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(`Meta API ${result.error?.code || response.status}: ${result.error?.message || 'Request failed'}`);
+    if (!validAccessToken(config.accessToken)) throw new HttpsError('failed-precondition', 'Saved Meta access token is invalid. Replace it in Firebase Secret Manager.');
+    let response;
+    try {
+      response = await fetch(`https://graph.facebook.com/${version}/${path}`, {
+        method, headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw new HttpsError('unavailable', 'Could not reach Meta. Please try again.');
+    }
+    let result;
+    try { result = await response.json(); }
+    catch { throw new HttpsError('unavailable', 'Meta returned an unreadable response. Please try again.'); }
+    if (!response.ok) throw new HttpsError('failed-precondition', `Meta API ${result.error?.code || response.status}: ${result.error?.message || 'Request failed'}`);
     return result;
   }
   async function eligible(clientId, category) {
@@ -111,26 +138,25 @@ module.exports = (db, secret) => {
     return { ok: true };
   });
   const whatsappTestConnection = callable(async request => {
-    requireStaff(request, true);
+    requireStaff(request);
     const config = secretConfig(secret);
     if (!/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set phoneNumberId in MANNAM_WHATSAPP_CONFIG.');
     const result = await meta(`${config.phoneNumberId}?fields=display_phone_number,verified_name`);
     return { number: result.display_phone_number, verifiedName: result.verified_name };
   });
   const whatsappSendTest = callable(async request => {
-    const sender = requireStaff(request, true);
+    const sender = requireStaff(request);
     const settings = settingsData(await settingsRef.get());
-    if (settings.mode !== 'test') throw new HttpsError('failed-precondition', 'Test sends are only available in test mode.');
     const config = secretConfig(secret);
     const recipient = phone(config.testRecipients?.[0]);
     if (!recipient || !/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set a test recipient and test phone number ID in the Firebase secret.');
     const ref = messages.doc();
-    await ref.set({ clientId: '', clientName: 'Meta test recipient', phone: recipient, templateId: '', templateName: 'hello_world', language: 'en_US', category: 'UTILITY', parameters: [], content: 'Meta hello_world test template', status: 'Processing', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(), source: 'test', orderId: '', campaignId: '', sentBy: sender, estimatedCost: 0, mode: 'test', attempts: 1 });
+    await ref.set({ clientId: '', clientName: 'Meta test recipient', phone: recipient, templateId: '', templateName: 'hello_world', language: 'en_US', category: 'UTILITY', parameters: [], content: 'Meta hello_world test template', status: 'Processing', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(), source: 'test', orderId: '', campaignId: '', sentBy: sender, estimatedCost: 0, mode: settings.mode, attempts: 1 });
     try {
       const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: recipient, type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } });
       await ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: localDay(), sentMonth: localDay().slice(0, 7) });
       return { id: ref.id, recipientLastFour: recipient.slice(-4) };
-    } catch (error) { await ref.update({ status: 'Failed', failureReason: errorText(error) }); throw new HttpsError('unavailable', errorText(error)); }
+    } catch (error) { await ref.update({ status: 'Failed', failureReason: errorText(error) }); throw error instanceof HttpsError ? error : new HttpsError('unavailable', errorText(error)); }
   });
   const whatsappSyncTemplates = callable(async request => {
     requireStaff(request, true);
@@ -232,13 +258,13 @@ module.exports = (db, secret) => {
     const clients = await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
     if (clients.empty) return;
     const client = clients.docs[0];
-    try { await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters: [after.customer, event.params.orderId, localDay()], source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation'); }
+    try { await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters: [after.customer, deliveredProductSummary(after)], source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation'); }
     catch (error) { await db.collection('whatsappAudit').add({ type: 'delivery_enqueue_failed', orderId: event.params.orderId, reason: errorText(error), at: FieldValue.serverTimestamp() }); }
   });
   const whatsappSetDeliveryTemplate = plainCallable(async request => {
     requireStaff(request, true);
     const ref = templates.doc(String(request.data?.id || '')); const snap = await ref.get();
-    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY') throw new HttpsError('failed-precondition', 'Choose an approved utility template.');
+    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY' || !matchesDeliveryTemplate(snap.data())) throw new HttpsError('failed-precondition', 'Choose an approved utility template with body variables {{1}} for client name and {{2}} for products and quantity.');
     await settingsRef.set({ deliveryTemplateId: ref.id }, { merge: true }); return { ok: true };
   });
 
@@ -283,4 +309,4 @@ module.exports = (db, secret) => {
   });
   return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
 };
-module.exports.helpers = { phone, templateBody, signatureValid, localDay };
+module.exports.helpers = { phone, templateBody, deliveredProductSummary, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken };
