@@ -1,7 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { RouterLink } from '@angular/router';
 import { CakeOrder, ClientHistory, DeliveryExpenseInput, FirebaseDataService, OrderPayment, OrderPaymentMode, OrderProduct, OrderStatus, isCakeProduct, orderProducts } from '../../firebase-data.service';
 import { LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet } from '@lucide/angular';
 
@@ -10,7 +9,7 @@ type OrderPeriod = 'current' | 'last1' | 'last3' | 'last6' | 'next1' | 'next3' |
 type OrderColorFilter = 'all' | 'today' | 'future' | 'overdue' | 'past-due' | 'past-closed';
 type ContactPickerNavigator = Navigator & { contacts?: { select(fields: string[], options: { multiple: boolean }): Promise<Array<{ name?: string[]; tel?: string[] }>> } };
 
-@Component({ selector: 'app-orders', imports: [ReactiveFormsModule, RouterLink, LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet], templateUrl: './orders.html' })
+@Component({ selector: 'app-orders', imports: [ReactiveFormsModule, LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet], templateUrl: './orders.html' })
 export class Orders {
   private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService);
   private readonly route = inject(ActivatedRoute);
