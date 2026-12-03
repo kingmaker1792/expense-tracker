@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { phone, templateBody, deliveredProductSummary, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
+const { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
 
 test('rejects truncated or control-character Meta tokens before building an HTTP header', () => {
   assert.equal(validAccessToken('\u0016'), false);
@@ -21,9 +21,11 @@ test('describes every delivered product with its quantity', () => {
   assert.equal(deliveredProductSummary({ products: [{ type: 'Regular cake', quantity: 1.5 }, { type: 'Hamper', quantity: 2 }] }), 'Regular cake (1.5 lb), Hamper (2 pcs)');
   assert.equal(deliveredProductSummary({ cakeType: 'Cupcake', quantity: 12 }), 'Cupcake (12 pcs)');
 });
-test('accepts only the two delivery body variables', () => {
+test('accepts delivery date as the third body variable', () => {
   assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, thank you for ordering {{2}}.' }] }), true);
-  assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{3}}.' }] }), false);
+  assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{3}}.' }, { type: 'BUTTONS', buttons: [{ type: 'PHONE_NUMBER', text: 'Call us', phone_number: '+919903513996' }] }] }), true);
+  assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{4}}.' }] }), false);
+  assert.equal(deliveryDateText('2026-12-03'), '3 December 2026');
 });
 test('verifies Meta signature against raw request bytes', () => {
   const raw = Buffer.from('{"entry":[]}');

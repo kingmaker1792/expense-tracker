@@ -48,11 +48,17 @@ function deliveredProductSummary(order) {
     return `${type} (${quantity} ${cakeTypes.has(type) ? 'lb' : 'pcs'})`;
   }).join(', ').slice(0, 1000);
 }
+function deliveryDateText(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!match) return '';
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
+}
 function matchesDeliveryTemplate(template) {
   const components = template.components || [];
   const body = components.find(part => part.type === 'BODY')?.text || '';
   const indexes = [...body.matchAll(/\{\{(\d+)\}\}/g)].map(match => Number(match[1]));
-  return indexes.includes(1) && indexes.includes(2) && indexes.every(index => index === 1 || index === 2) &&
+  return indexes.includes(1) && indexes.includes(2) && indexes.every(index => index === 1 || index === 2 || index === 3) &&
     !components.some(part => part.type !== 'BODY' && /\{\{/.test(JSON.stringify(part)));
 }
 function settingsData(snapshot) { return { ...DEFAULTS, ...(snapshot.data() || {}) }; }
@@ -258,13 +264,18 @@ module.exports = (db, secret) => {
     const clients = await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
     if (clients.empty) return;
     const client = clients.docs[0];
-    try { await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters: [after.customer, deliveredProductSummary(after)], source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation'); }
+    try {
+      const template = (await templates.doc(settings.deliveryTemplateId).get()).data();
+      const parameters = [after.customer, deliveredProductSummary(after)];
+      if (/\{\{3\}\}/.test(template?.components?.find(part => part.type === 'BODY')?.text || '')) parameters.push(deliveryDateText(after.dueDate));
+      await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters, source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation');
+    }
     catch (error) { await db.collection('whatsappAudit').add({ type: 'delivery_enqueue_failed', orderId: event.params.orderId, reason: errorText(error), at: FieldValue.serverTimestamp() }); }
   });
   const whatsappSetDeliveryTemplate = plainCallable(async request => {
     requireStaff(request, true);
     const ref = templates.doc(String(request.data?.id || '')); const snap = await ref.get();
-    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY' || !matchesDeliveryTemplate(snap.data())) throw new HttpsError('failed-precondition', 'Choose an approved utility template with body variables {{1}} for client name and {{2}} for products and quantity.');
+    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY' || !matchesDeliveryTemplate(snap.data())) throw new HttpsError('failed-precondition', 'Choose an approved utility template with body variables {{1}} for client name, {{2}} for products and quantity, and optional {{3}} for delivery date.');
     await settingsRef.set({ deliveryTemplateId: ref.id }, { merge: true }); return { ok: true };
   });
 
@@ -309,4 +320,4 @@ module.exports = (db, secret) => {
   });
   return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
 };
-module.exports.helpers = { phone, templateBody, deliveredProductSummary, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken };
+module.exports.helpers = { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken };
