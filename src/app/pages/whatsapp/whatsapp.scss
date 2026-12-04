@@ -3,3 +3,4 @@
 .wa-modal-backdrop{position:fixed;inset:0;z-index:4000;display:grid;place-items:center;padding:1rem;background:#101c2abc;backdrop-filter:blur(6px)}.wa-modal{position:relative;width:min(100%,520px);max-height:90vh;overflow:auto;padding:clamp(1.25rem,3vw,2rem);border:1px solid #e4e9ef;border-radius:22px;background:#fff;color:#17212f;box-shadow:0 28px 90px #0b152b52}.wa-modal h2{font-size:1.6rem;margin:.3rem 2rem 1rem 0}.wa-modal p{line-height:1.55}.wa-modal .wa-actions{margin-top:1.4rem}.wa-modal .wa-modal-close{position:absolute;top:.9rem;right:.9rem;min-width:2.6rem;padding:.5rem}
 
 .wa-template-example{margin:1rem 0;padding:1rem 1.2rem;border-left:4px solid #8e7bd0;border-radius:0 12px 12px 0;background:#f4f1fb;color:#293248;font-size:1rem;line-height:1.6}
+.wa-table-wrap .wa-error-reason{max-width:260px;margin-top:.45rem;color:#a13b32;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
