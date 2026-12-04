@@ -3,7 +3,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { CakeOrder, ClientHistory, DeliveryExpenseInput, FirebaseDataService, OrderPayment, OrderPaymentMode, OrderProduct, OrderStatus, isCakeProduct, orderProducts } from '../../firebase-data.service';
 import { LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet } from '@lucide/angular';
-import { WhatsAppService, WhatsAppSettings } from '../../whatsapp.service';
+import { WhatsAppService, WhatsAppSettings, WHATSAPP_INTERNAL_TEST_NUMBER } from '../../whatsapp.service';
 
 type OrderFilter = 'all' | OrderStatus | 'delivered-paid' | 'delivered-unpaid';
 type OrderPeriod = 'current' | 'last1' | 'last3' | 'last6' | 'next1' | 'next3' | 'active' | 'overdue' | 'custom' | 'all';
@@ -59,6 +59,7 @@ export class Orders {
   readonly formDeliveryExpensePrompt = signal(false); readonly previousFormStatus = signal<OrderStatus>('Confirmed');
   readonly messagePreview = signal<{ content: string; recipient: string; canSend: boolean; reason: string } | null>(null);
   readonly messagePreviewLoading = signal(false); readonly messageTestCopy = signal(false); readonly messageSaving = signal(false);
+  readonly internalTestNumber = WHATSAPP_INTERNAL_TEST_NUMBER;
   private pendingDelivery: ((decision: 'send' | 'reject', testCopy: boolean) => Promise<void>) | null = null;
   readonly highlightedOrder = signal<string|null>(null);
   readonly filter = signal<OrderFilter>('all'); readonly period = signal<OrderPeriod>('current'); readonly selectedMonth = signal(''); readonly toast = signal('');

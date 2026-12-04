@@ -15,6 +15,7 @@ function phone(value) {
   if (digits.length === 11 && digits.startsWith('0')) digits = `91${digits.slice(1)}`;
   return /^\d{11,15}$/.test(digits) ? digits : '';
 }
+const INTERNAL_TEST_RECIPIENT = phone('9903513996');
 function requireStaff(request, admin = false) {
   const email = request.auth?.token?.email?.toLowerCase();
   if (!request.auth?.token?.email_verified || !(admin ? email === ADMIN : STAFF.has(email))) throw new HttpsError('permission-denied', 'WhatsApp access is not allowed for this account.');
@@ -160,12 +161,16 @@ module.exports = (db, secret) => {
     const sender = requireStaff(request);
     const settings = settingsData(await settingsRef.get());
     const config = secretConfig(secret);
-    const recipient = phone(config.testRecipients?.[0]);
-    if (!recipient || !/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set a test recipient and test phone number ID in the Firebase secret.');
+    const recipient = INTERNAL_TEST_RECIPIENT;
+    if (!/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set the WhatsApp phone number ID in the Firebase secret.');
+    const template = settings.deliveryTemplateId ? (await templates.doc(settings.deliveryTemplateId).get()).data() : null;
+    if (template?.status !== 'APPROVED' || template?.category !== 'UTILITY' || !matchesDeliveryTemplate(template)) throw new HttpsError('failed-precondition', 'Select an approved bakery delivery template before sending a test.');
+    const parameters = ['Sonam', 'Test cake (1 lb)'];
+    if (/\{\{3\}\}/.test(template.components?.find(part => part.type === 'BODY')?.text || '')) parameters.push(deliveryDateText(localDay()));
     const ref = messages.doc();
-    await ref.set({ clientId: '', clientName: 'Meta test recipient', phone: recipient, templateId: '', templateName: 'hello_world', language: 'en_US', category: 'UTILITY', parameters: [], content: 'Meta hello_world test template', status: 'Processing', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(), source: 'test', orderId: '', campaignId: '', sentBy: sender, estimatedCost: 0, mode: settings.mode, attempts: 1 });
+    await ref.set({ clientId: '', clientName: 'Internal test recipient', phone: recipient, templateId: settings.deliveryTemplateId, templateName: template.name, language: template.language, category: 'UTILITY', parameters, content: templateBody(template, parameters), status: 'Processing', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(), source: 'test', orderId: '', campaignId: '', sentBy: sender, estimatedCost: Number(settings.utilityRate || 0), mode: settings.mode, attempts: 1 });
     try {
-      const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: recipient, type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } });
+      const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: recipient, type: 'template', template: { name: template.name, language: { code: template.language }, components: [{ type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) }] } });
       await ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: localDay(), sentMonth: localDay().slice(0, 7) });
       return { id: ref.id, recipientLastFour: recipient.slice(-4) };
     } catch (error) { await ref.update({ status: 'Failed', failureReason: errorText(error) }); throw error instanceof HttpsError ? error : new HttpsError('unavailable', errorText(error)); }
@@ -253,7 +258,7 @@ module.exports = (db, secret) => {
     const config = secretConfig(secret);
     if (!config.accessToken || !config.phoneNumberId || !config.wabaId) return;
     if (data.source === 'delivery-test') {
-      if (data.phone !== phone('99033513996') || !data.orderId) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Invalid test copy.' }); return; }
+      if (data.phone !== INTERNAL_TEST_RECIPIENT || !data.orderId) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Invalid test copy.' }); return; }
     } else {
       const consent = await eligible(data.clientId, data.category);
       if (!consent || consent.phone !== data.phone) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Client consent or number changed.' }); return; }
@@ -294,7 +299,7 @@ module.exports = (db, secret) => {
       await enqueue({ clientId: clients.docs[0].id, templateId: settings.deliveryTemplateId, parameters, source: 'delivery', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'delivery review');
       if (after.deliveryMessageTestCopy === true) {
         const ref = messages.doc(hash(`delivery-test:${event.params.orderId}`));
-        try { await ref.create({ clientId: '', clientName: 'Internal test', phone: phone('99033513996'), templateId: settings.deliveryTemplateId,
+        try { await ref.create({ clientId: '', clientName: 'Internal test', phone: INTERNAL_TEST_RECIPIENT, templateId: settings.deliveryTemplateId,
           templateName: template.name, language: template.language, category: template.category, parameters, mediaUrl: '', headerFormat: '',
           content: templateBody(template, parameters), status: 'Pending', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(),
           source: 'delivery-test', orderId: event.params.orderId, campaignId: '', sentBy: 'delivery review', estimatedCost: Number(settings.utilityRate || 0), mode: settings.mode, attempts: 0 }); }

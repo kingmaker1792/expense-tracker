@@ -4,6 +4,8 @@ import { collection, getDocs, getFirestore, query, orderBy, limit } from 'fireba
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { FirebaseDataService } from './firebase-data.service';
 
+export const WHATSAPP_INTERNAL_TEST_NUMBER = '9903513996';
+
 export interface WhatsAppTemplate { id: string; metaId?: string; name: string; language: string; category: string; status: string; components: Array<{type:string;text?:string}>; }
 export interface WhatsAppMessage { id: string; clientId: string; clientName: string; phone: string; templateName: string; category: string; content: string; status: string; source: string; orderId: string; campaignId: string; scheduledAt: string; estimatedCost: number; mode: string; messageId?: string; failureReason?: string; sentDay?: string; sentMonth?: string; }
 export interface WhatsAppIncoming { id: string; from: string; type: string; text: string; receivedAt: string; messageId: string; }

@@ -2,7 +2,7 @@ import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink, RouterLinkActive } from '@angular/router';
 import { FirebaseDataService } from '../../firebase-data.service';
-import { WhatsAppIncoming, WhatsAppMessage, WhatsAppService, WhatsAppSettings, WhatsAppTemplate } from '../../whatsapp.service';
+import { WhatsAppIncoming, WhatsAppMessage, WhatsAppService, WhatsAppSettings, WhatsAppTemplate, WHATSAPP_INTERNAL_TEST_NUMBER } from '../../whatsapp.service';
 
 const NAV = [
   ['dashboard','Dashboard'],['send','Send message'],['bulk','Bulk messaging'],['festival','Festival wishes'],['templates','Message templates'],
@@ -12,6 +12,7 @@ const FESTIVALS=['Diwali','Holi','Durga Puja','Dussehra','Eid','Christmas','New 
 @Component({selector:'app-whatsapp',imports:[FormsModule,RouterLink,RouterLinkActive],templateUrl:'./whatsapp.html',styleUrl:'./whatsapp.scss'})
 export class WhatsApp implements OnInit {
   readonly data=inject(FirebaseDataService); readonly api=inject(WhatsAppService); readonly route=inject(ActivatedRoute);
+  readonly internalTestNumber=WHATSAPP_INTERNAL_TEST_NUMBER;
   readonly nav=NAV; readonly festivals=FESTIVALS; readonly tab=signal('dashboard'); readonly busy=signal(false); readonly connecting=signal(false); readonly sendingTest=signal(false); readonly notice=signal('');
   readonly settings=signal<WhatsAppSettings>({enabled:false,mode:'test',deliveryEnabled:false,dailyBudget:0,monthlyBudget:0,utilityRate:0,marketingRate:0,currency:'INR',callbackUrl:'https://whatsappwebhook-sat6c3baaq-el.a.run.app'});
   readonly templates=signal<WhatsAppTemplate[]>([]); readonly messages=signal<WhatsAppMessage[]>([]); readonly campaigns=signal<Array<{id:string;name:string;status:string;queued:number;skipped:number;festival:string}>>([]);
@@ -47,7 +48,7 @@ export class WhatsApp implements OnInit {
   show(value:unknown,error=false):void{const message=typeof value==='string'?value:String((value as {message?:string})?.message||value);this.notice.set(`${error?'error':'ok'}:${message}`);setTimeout(()=>this.notice.set(''),6000);}
   async saveSettings():Promise<void>{await this.action('whatsappSaveSettings',this.settings(),'Settings saved.');}
   async testConnection():Promise<void>{if(this.connecting())return;this.connecting.set(true);try{const result=await this.api.call<{number:string;verifiedName:string}>('whatsappTestConnection');this.show(`Connected: ${result.verifiedName} · ${result.number}`);}catch(error){this.show(error,true);}finally{this.connecting.set(false);}}
-  async sendTest():Promise<void>{if(this.sendingTest())return;this.sendingTest.set(true);try{const result=await this.api.call<{recipientLastFour:string}>('whatsappSendTest');await this.refresh();this.show(`Meta accepted test message to number ending ${result.recipientLastFour}. Check its delivery in WhatsApp records.`);}catch(error){this.show(error,true);}finally{this.sendingTest.set(false);}}
+  async sendTest():Promise<void>{if(this.sendingTest())return;this.sendingTest.set(true);try{await this.api.call('whatsappSendTest');await this.refresh();this.show(`Meta accepted the approved delivery-template test to ${this.internalTestNumber}. Check its delivery in WhatsApp records.`);}catch(error){this.show(error,true);}finally{this.sendingTest.set(false);}}
   async syncTemplates():Promise<void>{const result=await this.action<{count:number}>('whatsappSyncTemplates',{},'Templates synchronized from Meta.');if(result)this.show(`${result.count} Meta template${result.count===1?'':'s'} synchronized. Check each template's approval status below.`);}
   async send():Promise<void>{if(!this.selectedClient()||!this.selectedTemplate()){this.show('Select a client and approved template.',true);return;}await this.action('whatsappQueueMessage',{clientId:this.selectedClient(),templateId:this.selectedTemplate(),parameters:this.parameterList(),mediaUrl:this.mediaUrl(),scheduledAt:this.scheduleIso()},'Message queued.');}
   queueCampaign():void{if(!this.campaignName().trim()||!this.selectedEligibleIds().length||!this.selectedTemplate()){this.show('Enter a campaign name, approved template and eligible recipients.',true);return;}if(this.selectedEligibleIds().length>500){this.show('Select up to 500 clients per campaign.',true);return;}this.campaignConfirmOpen.set(true);}
