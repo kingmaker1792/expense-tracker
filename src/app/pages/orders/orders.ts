@@ -57,7 +57,7 @@ export class Orders {
   }
   readonly showForm = signal(false); readonly deliveryModal = signal(false); readonly editingId = signal<string|null>(null); readonly deleteTarget = signal<CakeOrder|null>(null); readonly paymentTarget = signal<CakeOrder|null>(null); readonly deliveryExpenseTarget = signal<CakeOrder|null>(null);
   readonly formDeliveryExpensePrompt = signal(false); readonly previousFormStatus = signal<OrderStatus>('Confirmed');
-  readonly messagePreview = signal<{ content: string; recipient: string; cost: number; canSend: boolean; reason: string } | null>(null);
+  readonly messagePreview = signal<{ content: string; recipient: string; canSend: boolean; reason: string } | null>(null);
   readonly messagePreviewLoading = signal(false); readonly messageTestCopy = signal(false); readonly messageSaving = signal(false);
   private pendingDelivery: ((decision: 'send' | 'reject', testCopy: boolean) => Promise<void>) | null = null;
   readonly highlightedOrder = signal<string|null>(null);
@@ -279,8 +279,8 @@ export class Orders {
       const profile=this.data.clientProfiles().find(item=>normalized(item.phone)===normalized(order.phone));
       const consent=profile?.whatsappConsent;
       const reason=!settings.enabled?'WhatsApp is disabled in settings.':!settings.deliveryEnabled?'Turn on delivery messages in WhatsApp settings.':!template||template.status!=='APPROVED'?'Choose an approved delivery template in WhatsApp settings.':!consentGrantedNow&&(!profile||!consent?.optedIn||!consent.delivery||consent.optedOut)?'This client needs WhatsApp delivery consent before sending.':'';
-      this.messagePreview.set({content:content||'No approved delivery message is configured.',recipient:order.phone,cost:Number(settings.utilityRate)||0,canSend:!reason,reason});
-    } catch { this.messagePreview.set({content:'Message preview is unavailable.',recipient:order.phone,cost:0,canSend:false,reason:'Could not load WhatsApp settings. You can still mark the order delivered without sending.'}); }
+      this.messagePreview.set({content:content||'No approved delivery message is configured.',recipient:order.phone,canSend:!reason,reason});
+    } catch { this.messagePreview.set({content:'Message preview is unavailable.',recipient:order.phone,canSend:false,reason:'Could not load WhatsApp settings. You can still mark the order delivered without sending.'}); }
     finally { this.messagePreviewLoading.set(false); }
   }
   private whatsappProductSummary(order:Pick<CakeOrder,'products'|'cakeType'|'quantity'|'cakeWeight'>):string {
