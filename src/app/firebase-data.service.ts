@@ -31,6 +31,7 @@ export interface OrderProduct { type: string; quantity: number; unitPrice: numbe
 
 export interface CakeOrder {
   id: string; customer: string; phone: string; address: string; occasion: string;
+  customerFirstName?: string; customerLastName?: string;
   location: 'Inside complex' | 'Outside complex'; residentReferral: boolean;
   flavour: string; cakeType: string; setup: 'Delivery' | 'Cake setup' | 'Self pickup'; deliveredBy: string;
   quantity: number; cakeWeight: string; cakeMessage: string; comment?: string; showComment?: boolean; amount: number; advancePaid: number; paymentMode?: OrderPaymentMode; payments?: OrderPayment[];
@@ -53,6 +54,7 @@ export interface ClientHistory {
 
 export interface ClientProfile {
   id: string; name: string; phone: string; address: string; location: 'Inside complex' | 'Outside complex'; residentReferral: boolean; hidden: boolean;
+  firstName?: string; lastName?: string;
   whatsappPhone?: string; whatsappConsent?: { optedIn: boolean; delivery: boolean; marketing: boolean; optedOut: boolean; source: string; date: string };
 }
 
@@ -187,7 +189,7 @@ export class FirebaseDataService {
       if (hiddenMatch) await setDoc(doc(db, 'clients', hiddenMatch.id), data, { merge: true }); else await addDoc(collection(db, 'clients'), data);
     });
   }
-  async updateClient(client: Pick<ClientProfile, 'id' | 'name' | 'phone' | 'address' | 'location' | 'residentReferral'>): Promise<void> {
+  async updateClient(client: Pick<ClientProfile, 'id' | 'name' | 'phone' | 'address' | 'location' | 'residentReferral'> & Pick<ClientProfile,'firstName'|'lastName'>): Promise<void> {
     await this.runOperation('Updating client…', async () => { const db = await this.getDb(); const { id, ...data } = client; await setDoc(doc(db, 'clients', id), { ...data, hidden: false }, { merge: true }); });
   }
   async hideClient(client: Pick<ClientHistory, 'profileId' | 'name' | 'phone' | 'address' | 'location' | 'residentReferral'>): Promise<void> {
@@ -217,11 +219,12 @@ export class FirebaseDataService {
       });
     });
   }
-  private recordDeliveryConsent(transaction: Transaction, db: Firestore, order: Pick<CakeOrder,'customer'|'phone'|'address'|'location'|'residentReferral'>): void {
+  private recordDeliveryConsent(transaction: Transaction, db: Firestore, order: Pick<CakeOrder,'customer'|'customerFirstName'|'customerLastName'|'phone'|'address'|'location'|'residentReferral'>): void {
     const existing = this.clientProfiles().find(profile => this.clientKey(profile.name, profile.phone) === this.clientKey(order.customer, order.phone));
     const ref = existing ? doc(db, 'clients', existing.id) : doc(collection(db, 'clients'));
     transaction.set(ref, { name: order.customer.trim(), phone: order.phone.trim(), address: order.address.trim(), location: order.location,
       residentReferral: order.residentReferral, hidden: false, whatsappPhone: order.phone.trim(),
+      firstName: order.customerFirstName?.trim() || order.customer.trim().split(/\s+/)[0], lastName: order.customerLastName?.trim() ?? order.customer.trim().split(/\s+/).slice(1).join(' '),
       whatsappConsent: { optedIn: true, delivery: true, marketing: existing?.whatsappConsent?.marketing === true, optedOut: false,
         source: 'in person', date: new Date().toISOString() } }, { merge: true });
   }

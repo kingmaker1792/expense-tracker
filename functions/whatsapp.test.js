@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
+const { phone, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
 
 test('rejects truncated or control-character Meta tokens before building an HTTP header', () => {
   assert.equal(validAccessToken('\u0016'), false);
@@ -16,6 +16,11 @@ test('normalizes India client numbers and rejects incomplete ones', () => {
 });
 test('previews approved template body with ordered parameters', () => {
   assert.equal(templateBody({ components: [{type:'BODY',text:'Dear {{1}}, order {{2}} is ready.'}] }, ['Sonam','AB12']), 'Dear Sonam, order AB12 is ready.');
+});
+test('uses a stored first name or the first word of an older full name', () => {
+  assert.equal(firstName('Ritika Thakur'), 'Ritika');
+  assert.equal(firstName('  Sonam Agarwal  '), 'Sonam');
+  assert.equal(firstName('Mary Jane Singh', 'Mary Jane'), 'Mary Jane');
 });
 test('describes every delivered product with its quantity', () => {
   assert.equal(deliveredProductSummary({ products: [{ type: 'Regular cake', quantity: 1.5 }, { type: 'Hamper', quantity: 2 }] }), 'Regular cake (1.5 lb), Hamper (2 pcs)');

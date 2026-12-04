@@ -36,6 +36,9 @@ function templateBody(template, parameters) {
   const body = (template.components || []).find(part => part.type === 'BODY')?.text || '';
   return body.replace(/\{\{(\d+)\}\}/g, (_, index) => String(parameters[Number(index) - 1] || ''));
 }
+function firstName(value, saved) {
+  return String(saved || '').trim() || String(value || '').trim().split(/\s+/)[0] || '';
+}
 function deliveredProductSummary(order) {
   const cakeTypes = new Set(['Regular cake', 'Custom cake', 'Theme cake', 'Tier cake']);
   const products = Array.isArray(order.products) && order.products.length ? order.products : [{
@@ -99,7 +102,7 @@ module.exports = (db, secret) => {
     if (!client.exists || data.hidden || !number || consent.optedOut || !consent.optedIn || !consent.date || !consent.source) return null;
     if (category === 'MARKETING' && !consent.marketing) return null;
     if (category === 'UTILITY' && !consent.delivery) return null;
-    return { id: clientId, name: data.name, phone: number };
+    return { id: clientId, name: data.name, firstName: firstName(data.name, data.firstName), phone: number };
   }
   async function enqueue({ clientId, templateId, parameters = [], mediaUrl = '', scheduledAt, source = 'manual', orderId = '', campaignId = '', key = '' }, sender) {
     const template = await templates.doc(String(templateId)).get();
@@ -112,7 +115,7 @@ module.exports = (db, secret) => {
     if (mediaUrl && !/^https:\/\/[^\s]+$/i.test(mediaUrl)) throw new HttpsError('invalid-argument', 'Media link must use HTTPS.');
     const client = await eligible(String(clientId), t.category);
     if (!client) throw new HttpsError('failed-precondition', 'Client has no valid number or matching WhatsApp consent.');
-    parameters = parameters.map(value => value.replaceAll('{{client_name}}', client.name));
+    parameters = parameters.map(value => value.replaceAll('{{client_name}}', client.firstName));
     const currentSettings = settingsData(await settingsRef.get());
     if (currentSettings.mode === 'test' && !(secretConfig(secret).testRecipients || []).map(phone).includes(client.phone)) throw new HttpsError('failed-precondition', 'In test mode, this client must be an approved Meta test recipient.');
     const due = scheduledAt ? new Date(scheduledAt) : new Date();
@@ -235,7 +238,7 @@ module.exports = (db, secret) => {
       const match = await db.collection('orders').where('phone', '==', number).limit(20).get();
       if (!match.docs.some(doc => doc.data().customer?.trim().toLowerCase() === name.toLowerCase())) throw new HttpsError('failed-precondition', 'This client is not in the order history.');
       ref = db.collection('clients').doc();
-      profile = { name, phone: number, address: String(client.address || '').slice(0,500), hidden: false,
+      profile = { name, firstName: firstName(name, client.firstName), lastName: String(client.lastName ?? name.split(/\s+/).slice(1).join(' ')).trim(), phone: number, address: String(client.address || '').slice(0,500), hidden: false,
         location: client.location === 'Inside complex' ? 'Inside complex' : 'Outside complex', residentReferral: client.residentReferral === true };
     }
     await ref.set({ ...profile, whatsappPhone: phone(whatsappPhone), whatsappConsent: { optedIn: optedIn === true, delivery: delivery === true, marketing: marketing === true, optedOut: optedOut === true, source: 'in person', date: new Date().toISOString() } }, { merge: true });
@@ -285,7 +288,7 @@ module.exports = (db, secret) => {
     const clients = normalizedClients && !normalizedClients.empty ? normalizedClients : await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
     try {
       const template = (await templates.doc(settings.deliveryTemplateId).get()).data();
-      const parameters = [after.customer, deliveredProductSummary(after)];
+      const parameters = [firstName(after.customer, after.customerFirstName), deliveredProductSummary(after)];
       if (/\{\{3\}\}/.test(template?.components?.find(part => part.type === 'BODY')?.text || '')) parameters.push(deliveryDateText(after.dueDate));
       if (clients.empty) throw new Error('No client profile matches this order phone number.');
       await enqueue({ clientId: clients.docs[0].id, templateId: settings.deliveryTemplateId, parameters, source: 'delivery', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'delivery review');
@@ -350,4 +353,4 @@ module.exports = (db, secret) => {
   });
   return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
 };
-module.exports.helpers = { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken };
+module.exports.helpers = { phone, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken };
