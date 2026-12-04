@@ -10,3 +10,14 @@ body { width: 100%; max-width: 100%; margin: 0; min-width: 0; min-height: 100vh;
 app-root { display: block; width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; }
 button, input, select { font: inherit; }
 button, select { cursor: pointer; }
+.delivery-message-modal{width:min(520px,calc(100vw - 28px));max-height:calc(100dvh - 36px);overflow:auto;background:#fff;border-radius:24px;padding:28px;box-shadow:0 28px 80px #1b243526}
+.delivery-message-modal h3{margin:4px 0 12px;font-size:1.45rem;color:#172039}
+.delivery-message-modal p{line-height:1.5;color:#526078}
+.delivery-message-modal .eyebrow{color:#6657ba;font-weight:800;letter-spacing:.12em}
+.message-recipient{display:flex;justify-content:space-between;gap:16px;align-items:center;margin:18px 0;color:#526078}
+.message-recipient strong{color:#172039;text-align:right}
+.message-copy{white-space:pre-wrap;background:#f3f1fa;border:1px solid #e5def6;border-radius:18px;padding:20px;line-height:1.65;color:#25243a;font-size:1rem}
+.delivery-message-modal .message-warning{background:#fff4e5;color:#8b4d00;border-radius:12px;padding:12px}
+.message-test{display:flex;align-items:center;gap:10px;font-weight:600;color:#27324c;margin:18px 0}
+.message-test input{width:18px;height:18px;accent-color:#6554b7}
+@media(max-width:600px){.delivery-message-modal{padding:22px}.delivery-message-modal .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.delivery-message-modal .modal-actions .primary{grid-column:1/-1;grid-row:1}}

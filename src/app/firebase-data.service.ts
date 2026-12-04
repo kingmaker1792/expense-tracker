@@ -35,6 +35,7 @@ export interface CakeOrder {
   quantity: number; cakeWeight: string; cakeMessage: string; comment?: string; showComment?: boolean; amount: number; advancePaid: number; paymentMode?: OrderPaymentMode; payments?: OrderPayment[];
   products?: OrderProduct[];
   deliveryAmount: number; deliveryMethod: 'Cab' | 'Delivery man' | 'Porter'; deliveryFeeType: 'Free' | 'Paid'; deliveryBookedBy: 'Client' | 'Us'; deliveryCost: number; extraExpenses: number; deliveryExpense?: number; deliveryExpenseSynced?: boolean; dueDate: string; status: OrderStatus;
+  deliveryMessageDecision?: 'send' | 'reject'; deliveryMessageTestCopy?: boolean;
 }
 
 export function isCakeProduct(type: string): boolean { return ['Regular cake', 'Custom cake', 'Theme cake', 'Tier cake'].includes(type); }
@@ -219,7 +220,7 @@ export class FirebaseDataService {
       await runTransaction(db, async transaction => { transaction.delete(doc(db, 'orders', id)); transaction.delete(doc(db, 'expenses', `order-delivery-${id}`)); });
     });
   }
-  async updateOrderStatus(id: string, status: OrderStatus, expense?: DeliveryExpenseInput): Promise<OrderStatus> {
+  async updateOrderStatus(id: string, status: OrderStatus, expense?: DeliveryExpenseInput, message?: { decision: 'send' | 'reject'; testCopy: boolean }): Promise<OrderStatus> {
     return this.runOperation('Updating order status…', async () => {
       const db = await this.getDb();
       return runTransaction(db, async transaction => {
@@ -231,7 +232,8 @@ export class FirebaseDataService {
         if (status === 'Delivered') {
           const amount = order.setup === 'Self pickup' ? 0 : Number(expense!.amount);
           if (!Number.isFinite(amount) || amount < 0) throw new Error('Delivery expense must be zero or more.');
-          transaction.update(orderRef, { status: nextStatus, deliveryExpense: amount, deliveryExpenseSynced: true });
+          transaction.update(orderRef, { status: nextStatus, deliveryExpense: amount, deliveryExpenseSynced: true,
+            ...(message ? { deliveryMessageDecision: message.decision, deliveryMessageTestCopy: message.decision === 'send' && message.testCopy } : {}) });
           this.syncDeliveryExpense(transaction, db, id, order, order.setup === 'Self pickup' ? undefined : expense);
         } else transaction.update(orderRef, { status: nextStatus });
         return nextStatus;

@@ -3,6 +3,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { CakeOrder, ClientHistory, DeliveryExpenseInput, FirebaseDataService, OrderPayment, OrderPaymentMode, OrderProduct, OrderStatus, isCakeProduct, orderProducts } from '../../firebase-data.service';
 import { LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet } from '@lucide/angular';
+import { WhatsAppService, WhatsAppSettings } from '../../whatsapp.service';
 
 type OrderFilter = 'all' | OrderStatus | 'delivered-paid' | 'delivered-unpaid';
 type OrderPeriod = 'current' | 'last1' | 'last3' | 'last6' | 'next1' | 'next3' | 'active' | 'overdue' | 'custom' | 'all';
@@ -11,7 +12,7 @@ type ContactPickerNavigator = Navigator & { contacts?: { select(fields: string[]
 
 @Component({ selector: 'app-orders', imports: [ReactiveFormsModule, LucideCakeSlice, LucideClock3, LucidePackage, LucidePlus, LucideReceiptIndianRupee, LucideWallet], templateUrl: './orders.html' })
 export class Orders {
-  private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService);
+  private readonly fb = inject(FormBuilder); readonly data = inject(FirebaseDataService); private readonly whatsapp = inject(WhatsAppService);
   private readonly route = inject(ActivatedRoute);
   private modalReturnFocus:HTMLElement|null = null;
   readonly weights = Array.from({ length: 60 }, (_, index) => (index + 1) / 2);
@@ -56,6 +57,9 @@ export class Orders {
   }
   readonly showForm = signal(false); readonly deliveryModal = signal(false); readonly editingId = signal<string|null>(null); readonly deleteTarget = signal<CakeOrder|null>(null); readonly paymentTarget = signal<CakeOrder|null>(null); readonly deliveryExpenseTarget = signal<CakeOrder|null>(null);
   readonly formDeliveryExpensePrompt = signal(false); readonly previousFormStatus = signal<OrderStatus>('Confirmed');
+  readonly messagePreview = signal<{ content: string; recipient: string; cost: number; canSend: boolean; reason: string } | null>(null);
+  readonly messagePreviewLoading = signal(false); readonly messageTestCopy = signal(false); readonly messageSaving = signal(false);
+  private pendingDelivery: ((decision: 'send' | 'reject', testCopy: boolean) => Promise<void>) | null = null;
   readonly highlightedOrder = signal<string|null>(null);
   readonly filter = signal<OrderFilter>('all'); readonly period = signal<OrderPeriod>('current'); readonly selectedMonth = signal(''); readonly toast = signal('');
   readonly locationFilter=signal<'all'|'Inside complex'|'Outside complex'>('all'); readonly referralFilter=signal<'all'|'yes'|'no'>('all'); readonly metricFilter=signal<'all'|'value'|'collected'|'due'>('all'); readonly colorFilter=signal<OrderColorFilter>('all');
@@ -105,7 +109,7 @@ export class Orders {
   }
   needsPaymentDetails():boolean { return this.paymentChangeAmount()!==0; }
 
-  async save(): Promise<void> {
+  async save(message?: { decision: 'send' | 'reject'; testCopy: boolean }): Promise<void> {
     this.productsTouched.set(true);
     const products = this.products();
     const validProducts = products.length > 0 && products.every(item => !this.productInvalid(item));
@@ -117,9 +121,13 @@ export class Orders {
     const deliveryNeedsCost=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'&&(v.deliveryMethod==='Delivery man'||v.deliveryBookedBy==='Us');
     if (this.form.invalid || !validProducts || (v.occasion==='Other' && !v.occasionCustom.trim()) || (v.setup !== 'Self pickup' && !v.address.trim()) || (v.setup === 'Delivery' && (!v.deliveredBy.trim() || (deliveryNeedsCost && Number(v.deliveryCost)<=0)))) { this.form.markAllAsTouched(); this.scrollToFirstInvalid(); this.notify('Please complete the highlighted fields.', true); return; }
     const trackedDeliveryCost=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'?Number(v.deliveryCost):0; const includedDeliveryAmount=v.setup==='Delivery'&&v.deliveryFeeType==='Paid'&&(v.deliveryMethod==='Delivery man'||v.deliveryBookedBy==='Us')?trackedDeliveryCost:0; const total=Number(v.amount)+includedDeliveryAmount; const paid=Number(v.advancePaid); if(paid>total){this.notify('Paid amount cannot exceed the order total.',true);return;} const status:OrderStatus = (v.status === 'Delivered' || v.status === 'Closed') ? (paid >= total ? 'Closed' : 'Delivered') : v.status;
-    const id=this.editingId(); const previous=id?this.data.orders().find(order=>order.id===id):undefined; const payments:OrderPayment[]=[...(previous?.payments??[])]; const change=paid-(previous?.advancePaid??0); if(change!==0)payments.push({id:crypto.randomUUID(),amount:change,date:v.paymentDate,type:previous?'Correction':'Advance',mode:v.paymentMode as OrderPaymentMode}); const {paymentDate:_,paymentMode:__,deliveryExpenseDate:___,deliveryExpenseMode:____,deliveryExpensePaidBy:_____,occasionCustom:______,...orderValues}=v; const actualDeliveryExpense=v.setup==='Self pickup'?0:Number(v.deliveryExpense??0); const comment=v.comment.trim(); const savedPaymentMode=change!==0?v.paymentMode:previous?.paymentMode; const record={ ...orderValues, ...(savedPaymentMode?{paymentMode:savedPaymentMode}:{}), occasion:v.occasion==='Other'?v.occasionCustom.trim():v.occasion, id:id??'', phone:v.phone.trim(), comment, showComment:!!comment&&v.showComment, amount:Number(v.amount), products:products.map(item=>({...item})), advancePaid:paid, payments, deliveryAmount:includedDeliveryAmount, deliveryCost:trackedDeliveryCost, deliveryMethod:v.setup==='Delivery'?v.deliveryMethod:'Delivery man', deliveryFeeType:v.setup==='Delivery'?v.deliveryFeeType:'Free', deliveryBookedBy:v.setup==='Delivery'&&v.deliveryMethod!=='Delivery man'&&v.deliveryFeeType==='Paid'?v.deliveryBookedBy:v.deliveryMethod==='Delivery man'&&v.deliveryFeeType==='Paid'?'Us':'Client', deliveredBy:v.setup==='Delivery'?v.deliveredBy:'', extraExpenses:Number(v.extraExpenses), deliveryExpense:actualDeliveryExpense, cakeType:firstProduct.type, flavour:firstProduct.flavour, cakeMessage:firstProduct.cakeMessage, quantity:Math.max(1,firstProduct.quantity), cakeWeight:isCakeProduct(firstProduct.type)?`${firstProduct.quantity} lb`:'', status } as CakeOrder;
+    const id=this.editingId(); const previous=id?this.data.orders().find(order=>order.id===id):undefined;
+    if ((status==='Delivered'||status==='Closed') && !['Delivered','Closed'].includes(previous?.status??'Confirmed') && !message) {
+      await this.openMessagePreview({ customer:v.customer, phone:v.phone, dueDate:v.dueDate, products, cakeType:firstProduct.type, quantity:firstProduct.quantity, cakeWeight:isCakeProduct(firstProduct.type)?`${firstProduct.quantity} lb`:'' }, async (decision,testCopy)=>this.save({decision,testCopy})); return;
+    }
+    const payments:OrderPayment[]=[...(previous?.payments??[])]; const change=paid-(previous?.advancePaid??0); if(change!==0)payments.push({id:crypto.randomUUID(),amount:change,date:v.paymentDate,type:previous?'Correction':'Advance',mode:v.paymentMode as OrderPaymentMode}); const {paymentDate:_,paymentMode:__,deliveryExpenseDate:___,deliveryExpenseMode:____,deliveryExpensePaidBy:_____,occasionCustom:______,...orderValues}=v; const actualDeliveryExpense=v.setup==='Self pickup'?0:Number(v.deliveryExpense??0); const comment=v.comment.trim(); const savedPaymentMode=change!==0?v.paymentMode:previous?.paymentMode; const record={ ...orderValues, ...(savedPaymentMode?{paymentMode:savedPaymentMode}:{}), occasion:v.occasion==='Other'?v.occasionCustom.trim():v.occasion, id:id??'', phone:v.phone.trim(), comment, showComment:!!comment&&v.showComment, amount:Number(v.amount), products:products.map(item=>({...item})), advancePaid:paid, payments, deliveryAmount:includedDeliveryAmount, deliveryCost:trackedDeliveryCost, deliveryMethod:v.setup==='Delivery'?v.deliveryMethod:'Delivery man', deliveryFeeType:v.setup==='Delivery'?v.deliveryFeeType:'Free', deliveryBookedBy:v.setup==='Delivery'&&v.deliveryMethod!=='Delivery man'&&v.deliveryFeeType==='Paid'?v.deliveryBookedBy:v.deliveryMethod==='Delivery man'&&v.deliveryFeeType==='Paid'?'Us':'Client', deliveredBy:v.setup==='Delivery'?v.deliveredBy:'', extraExpenses:Number(v.extraExpenses), deliveryExpense:actualDeliveryExpense, cakeType:firstProduct.type, flavour:firstProduct.flavour, cakeMessage:firstProduct.cakeMessage, quantity:Math.max(1,firstProduct.quantity), cakeWeight:isCakeProduct(firstProduct.type)?`${firstProduct.quantity} lb`:'', status, ...(message?{deliveryMessageDecision:message.decision,deliveryMessageTestCopy:message.decision==='send'&&message.testCopy}:{}), ...(previous?.deliveryMessageDecision&&!message?{deliveryMessageDecision:previous.deliveryMessageDecision,deliveryMessageTestCopy:previous.deliveryMessageTestCopy??false}:{}) } as CakeOrder;
     const expense:DeliveryExpenseInput|undefined=(status==='Delivered'||status==='Closed')&&v.setup!=='Self pickup'?{amount:actualDeliveryExpense,date:v.deliveryExpenseDate,paymentMode:v.deliveryExpenseMode,paidBy:v.deliveryExpensePaidBy}:undefined;
-    try { if(id) await this.data.updateOrder(record,expense); else { const {id:_,...newOrder}=record; await this.data.addOrder(newOrder,expense); } this.notify(id ? 'Order updated successfully.' : 'Cake order added successfully.'); this.closeForm(); } catch { this.notify('Unable to save order. Check Firebase access.', true); }
+    try { if(id) await this.data.updateOrder(record,expense); else { const {id:_,...newOrder}=record; await this.data.addOrder(newOrder,expense); } this.notify(message?.decision==='send'?'Order saved. WhatsApp message queued.':id ? 'Order updated successfully.' : 'Cake order added successfully.'); this.closeForm(); } catch { this.notify('Unable to save order. Check Firebase access.', true); if(message) throw new Error('Order save failed.'); }
   }
   openNewOrder():void { this.modalReturnFocus=document.activeElement as HTMLElement; this.closeForm(); this.clientMode.set(this.data.clients().length?'existing':'new'); this.showForm.set(true); this.focusOrderDialog(); }
   edit(order:CakeOrder):void { this.modalReturnFocus=document.activeElement as HTMLElement; this.editingId.set(order.id); this.resetOrderForm(); this.showForm.set(true); this.focusOrderDialog(); }
@@ -235,6 +243,10 @@ export class Orders {
       this.openDeliveryExpense(order);
       return;
     }
+    if(requested==='Delivered') { select.value=order.status; await this.openMessagePreview(order, async(decision,testCopy)=>{
+      const status=await this.data.updateOrderStatus(id,'Delivered',undefined,{decision,testCopy});
+      this.notify(decision==='send'?'Order delivered. WhatsApp message queued.':status==='Closed'?'Delivered and fully paid — order closed.':'Order delivered.');
+    }); return; }
     try { const status=await this.data.updateOrderStatus(id,requested); this.notify(status==='Closed'?'Delivered and fully paid — order closed.':'Order status updated.'); } catch { select.value=order.status; this.notify('Unable to update order status.', true); }
   }
   async confirmDeliveryExpense():Promise<void> {
@@ -243,8 +255,46 @@ export class Orders {
     if(this.deliveryExpenseForm.invalid||value.amount===null){this.deliveryExpenseForm.markAllAsTouched();return;}
     if(this.formDeliveryExpensePrompt()){this.form.patchValue({deliveryExpense:Number(value.amount),deliveryExpenseDate:value.date,deliveryExpenseMode:value.paymentMode,deliveryExpensePaidBy:value.paidBy});this.formDeliveryExpensePrompt.set(false);this.previousFormStatus.set('Delivered');this.refreshRequiredFields();return;}
     if(!order)return;
-    try {const status=await this.data.updateOrderStatus(order.id,'Delivered',{amount:Number(value.amount),date:value.date,paymentMode:value.paymentMode,paidBy:value.paidBy});this.deliveryExpenseTarget.set(null);this.notify(status==='Closed'?'Expense saved. Order closed.':'Expense saved. Order delivered.');}
-    catch {this.notify('Unable to save the delivery expense.',true);}
+    if(order.status==='Delivered'||order.status==='Closed') {
+      try { await this.data.updateOrderStatus(order.id,'Delivered',{amount:Number(value.amount),date:value.date,paymentMode:value.paymentMode,paidBy:value.paidBy}); this.deliveryExpenseTarget.set(null); this.notify('Delivery expense updated.'); }
+      catch { this.notify('Unable to save the delivery expense.',true); }
+      return;
+    }
+    this.deliveryExpenseTarget.set(null);
+    await this.openMessagePreview(order, async(decision,testCopy)=>{
+      const status=await this.data.updateOrderStatus(order.id,'Delivered',{amount:Number(value.amount),date:value.date,paymentMode:value.paymentMode,paidBy:value.paidBy},{decision,testCopy});
+      this.notify(decision==='send'?'Expense saved. WhatsApp message queued.':status==='Closed'?'Expense saved. Order closed.':'Expense saved. Order delivered.');
+    });
+  }
+  private async openMessagePreview(order: Pick<CakeOrder,'customer'|'phone'|'dueDate'|'products'|'cakeType'|'quantity'|'cakeWeight'>, action:(decision:'send'|'reject',testCopy:boolean)=>Promise<void>):Promise<void> {
+    this.messagePreviewLoading.set(true); this.messageTestCopy.set(false); this.pendingDelivery=action;
+    const formattedDate=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'long',year:'numeric'}).format(new Date(`${order.dueDate}T00:00:00`));
+    const products=this.whatsappProductSummary(order);
+    try {
+      const settings=await this.whatsapp.call<WhatsAppSettings>('whatsappGetSettings');
+      const template=settings.deliveryTemplateId?(await this.whatsapp.templates()).find(item=>item.id===settings.deliveryTemplateId):undefined;
+      const body=template?.components.find(item=>item.type==='BODY')?.text??'';
+      const content=body.replace(/\{\{(\d+)\}\}/g,(_,index)=>({1:order.customer,2:products,3:formattedDate})[Number(index) as 1|2|3]??'');
+      const normalized=(value:string)=>value.replace(/\D/g,'').replace(/^(?=\d{10}$)/,'91');
+      const profile=this.data.clientProfiles().find(item=>normalized(item.phone)===normalized(order.phone));
+      const consent=profile?.whatsappConsent;
+      const reason=!settings.enabled?'WhatsApp is disabled in settings.':!settings.deliveryEnabled?'Turn on delivery messages in WhatsApp settings.':!template||template.status!=='APPROVED'?'Choose an approved delivery template in WhatsApp settings.':!profile||!consent?.optedIn||!consent.delivery||consent.optedOut?'This client needs WhatsApp delivery consent before sending.':'';
+      this.messagePreview.set({content:content||'No approved delivery message is configured.',recipient:order.phone,cost:Number(settings.utilityRate)||0,canSend:!reason,reason});
+    } catch { this.messagePreview.set({content:'Message preview is unavailable.',recipient:order.phone,cost:0,canSend:false,reason:'Could not load WhatsApp settings. You can still mark the order delivered without sending.'}); }
+    finally { this.messagePreviewLoading.set(false); }
+  }
+  private whatsappProductSummary(order:Pick<CakeOrder,'products'|'cakeType'|'quantity'|'cakeWeight'>):string {
+    const cakeTypes=new Set(['Regular cake','Custom cake','Theme cake','Tier cake']);
+    const items=order.products?.length?order.products:[{type:order.cakeType,quantity:cakeTypes.has(order.cakeType)?Number.parseFloat(order.cakeWeight):order.quantity}];
+    return items.map(item=>`${item.type} (${Number(Number(item.quantity||1).toFixed(2))} ${cakeTypes.has(item.type)?'lb':'pcs'})`).join(', ').slice(0,1000);
+  }
+  closeMessagePreview():void { this.messagePreview.set(null); this.pendingDelivery=null; this.messageTestCopy.set(false); }
+  async decideMessage(decision:'send'|'reject'):Promise<void> {
+    const action=this.pendingDelivery; if(!action||this.messageSaving()||(decision==='send'&&!this.messagePreview()?.canSend))return;
+    this.messageSaving.set(true);
+    try { await action(decision,decision==='send'&&this.messageTestCopy()); this.closeMessagePreview(); }
+    catch { this.notify('Unable to mark order delivered. Please try again.',true); }
+    finally { this.messageSaving.set(false); }
   }
   openDeliveryExpense(order:CakeOrder):void {
     const saved=this.deliveryExpenseRecord(order);

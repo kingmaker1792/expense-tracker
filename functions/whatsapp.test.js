@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
+const { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
 
 test('rejects truncated or control-character Meta tokens before building an HTTP header', () => {
   assert.equal(validAccessToken('\u0016'), false);
@@ -26,6 +26,13 @@ test('accepts delivery date as the third body variable', () => {
   assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{3}}.' }, { type: 'BUTTONS', buttons: [{ type: 'PHONE_NUMBER', text: 'Call us', phone_number: '+919903513996' }] }] }), true);
   assert.equal(matchesDeliveryTemplate({ components: [{ type: 'BODY', text: 'Hi {{1}}, order {{2}} on {{4}}.' }] }), false);
   assert.equal(deliveryDateText('2026-12-03'), '3 December 2026');
+});
+test('queues delivery only after an explicit send decision on the first delivery', () => {
+  assert.equal(shouldSendDeliveryMessage({status:'Ready'}, {status:'Delivered',deliveryMessageDecision:'send'}), true);
+  assert.equal(shouldSendDeliveryMessage({status:'Ready'}, {status:'Closed',deliveryMessageDecision:'send'}), true);
+  assert.equal(shouldSendDeliveryMessage({status:'Ready'}, {status:'Delivered',deliveryMessageDecision:'reject'}), false);
+  assert.equal(shouldSendDeliveryMessage({status:'Delivered'}, {status:'Closed',deliveryMessageDecision:'send'}), false);
+  assert.equal(shouldSendDeliveryMessage({status:'Ready'}, {status:'Delivered'}), false);
 });
 test('verifies Meta signature against raw request bytes', () => {
   const raw = Buffer.from('{"entry":[]}');

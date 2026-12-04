@@ -1,7 +1,7 @@
 const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { FieldValue } = require('firebase-admin/firestore');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
-const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
 const REGION = 'asia-south1';
@@ -60,6 +60,9 @@ function matchesDeliveryTemplate(template) {
   const indexes = [...body.matchAll(/\{\{(\d+)\}\}/g)].map(match => Number(match[1]));
   return indexes.includes(1) && indexes.includes(2) && indexes.every(index => index === 1 || index === 2 || index === 3) &&
     !components.some(part => part.type !== 'BODY' && /\{\{/.test(JSON.stringify(part)));
+}
+function shouldSendDeliveryMessage(before, after) {
+  return !!after && ['Delivered', 'Closed'].includes(after.status) && !['Delivered', 'Closed'].includes(before?.status) && after.deliveryMessageDecision === 'send';
 }
 function settingsData(snapshot) { return { ...DEFAULTS, ...(snapshot.data() || {}) }; }
 
@@ -234,8 +237,12 @@ module.exports = (db, secret) => {
     if (!settings.enabled) return;
     const config = secretConfig(secret);
     if (!config.accessToken || !config.phoneNumberId || !config.wabaId) return;
-    const consent = await eligible(data.clientId, data.category);
-    if (!consent || consent.phone !== data.phone) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Client consent or number changed.' }); return; }
+    if (data.source === 'delivery-test') {
+      if (data.phone !== phone('99033513996') || !data.orderId) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Invalid test copy.' }); return; }
+    } else {
+      const consent = await eligible(data.clientId, data.category);
+      if (!consent || consent.phone !== data.phone) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Client consent or number changed.' }); return; }
+    }
     if (settings.mode === 'test' && !(config.testRecipients || []).map(phone).includes(data.phone)) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Recipient is not on the test list.' }); return; }
     const day = localDay(); const month = day.slice(0, 7);
     const daySpend = (await messages.where('sentDay', '==', day).get()).docs.reduce((sum, item) => sum + Number(item.data().estimatedCost || 0), 0);
@@ -257,18 +264,25 @@ module.exports = (db, secret) => {
     const snapshot = await messages.where('status', 'in', ['Pending', 'Scheduled']).limit(50).get();
     for (const doc of snapshot.docs) await processMessage(doc);
   });
-  const whatsappDeliveryAutomation = onDocumentUpdated({ region: REGION, document: 'orders/{orderId}', secrets: [secret] }, async event => {
+  const whatsappDeliveryAutomation = onDocumentWritten({ region: REGION, document: 'orders/{orderId}', secrets: [secret] }, async event => {
     const before = event.data?.before.data(); const after = event.data?.after.data();
-    if (!before || !after || !['Delivered', 'Closed'].includes(after.status) || ['Delivered', 'Closed'].includes(before.status)) return;
+    if (!shouldSendDeliveryMessage(before, after)) return;
     const settings = settingsData(await settingsRef.get()); if (!settings.enabled || !settings.deliveryEnabled || !settings.deliveryTemplateId) return;
     const clients = await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
-    if (clients.empty) return;
-    const client = clients.docs[0];
     try {
       const template = (await templates.doc(settings.deliveryTemplateId).get()).data();
       const parameters = [after.customer, deliveredProductSummary(after)];
       if (/\{\{3\}\}/.test(template?.components?.find(part => part.type === 'BODY')?.text || '')) parameters.push(deliveryDateText(after.dueDate));
-      await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters, source: 'automatic', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'automation');
+      if (clients.empty) throw new Error('No client profile matches this order phone number.');
+      await enqueue({ clientId: clients.docs[0].id, templateId: settings.deliveryTemplateId, parameters, source: 'delivery', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'delivery review');
+      if (after.deliveryMessageTestCopy === true) {
+        const ref = messages.doc(hash(`delivery-test:${event.params.orderId}`));
+        try { await ref.create({ clientId: '', clientName: 'Internal test', phone: phone('99033513996'), templateId: settings.deliveryTemplateId,
+          templateName: template.name, language: template.language, category: template.category, parameters, mediaUrl: '', headerFormat: '',
+          content: templateBody(template, parameters), status: 'Pending', scheduledAt: new Date().toISOString(), createdAt: FieldValue.serverTimestamp(),
+          source: 'delivery-test', orderId: event.params.orderId, campaignId: '', sentBy: 'delivery review', estimatedCost: Number(settings.utilityRate || 0), mode: settings.mode, attempts: 0 }); }
+        catch (error) { if (error.code !== 6) throw error; }
+      }
     }
     catch (error) { await db.collection('whatsappAudit').add({ type: 'delivery_enqueue_failed', orderId: event.params.orderId, reason: errorText(error), at: FieldValue.serverTimestamp() }); }
   });
@@ -320,4 +334,4 @@ module.exports = (db, secret) => {
   });
   return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
 };
-module.exports.helpers = { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, signatureValid, localDay, validAccessToken };
+module.exports.helpers = { phone, templateBody, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken };
