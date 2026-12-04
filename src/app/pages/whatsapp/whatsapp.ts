@@ -27,6 +27,14 @@ export class WhatsApp implements OnInit {
   readonly selectedEligibleIds=computed(()=>{const eligible=new Set(this.allEligibleClients().map(client=>client.profileId));return this.selectedIds().filter(id=>eligible.has(id));});
   readonly campaignEstimatedCost=computed(()=>{const category=this.templates().find(item=>item.id===this.selectedTemplate())?.category;return this.selectedEligibleIds().length*(category==='MARKETING'?this.settings().marketingRate:this.settings().utilityRate);});
   readonly approvedTemplates=computed(()=>this.templates().filter(item=>item.status==='APPROVED'));
+  readonly deliveryTemplateName=computed(()=>this.templates().find(item=>item.id===this.settings().deliveryTemplateId)?.name||'None selected');
+  canUseDeliveryTemplate(item:WhatsAppTemplate):boolean{
+    if(item.status!=='APPROVED'||item.category!=='UTILITY')return false;
+    const components=item.components||[];const body=components.find(part=>part.type==='BODY')?.text||'';
+    const indexes=[...body.matchAll(/\{\{(\d+)\}\}/g)].map(match=>Number(match[1]));
+    return indexes.includes(1)&&indexes.includes(2)&&indexes.every(index=>[1,2,3].includes(index))&&
+      !components.some(part=>part.type!=='BODY'&&/\{\{/.test(JSON.stringify(part)));
+  }
   readonly filteredMessages=computed(()=>this.messages().filter(item=>{
     const q=this.recordSearch().toLowerCase().trim();return (!this.statusFilter()||item.status===this.statusFilter())&&(!this.dateFrom()||item.scheduledAt.slice(0,10)>=this.dateFrom())&&(!this.dateTo()||item.scheduledAt.slice(0,10)<=this.dateTo())&&(!q||`${item.clientName} ${item.phone} ${item.templateName} ${item.orderId} ${item.content}`.toLowerCase().includes(q));
   }));

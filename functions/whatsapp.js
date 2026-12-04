@@ -303,7 +303,9 @@ module.exports = (db, secret) => {
   const whatsappSetDeliveryTemplate = plainCallable(async request => {
     requireStaff(request, true);
     const ref = templates.doc(String(request.data?.id || '')); const snap = await ref.get();
-    if (snap.data()?.status !== 'APPROVED' || snap.data()?.category !== 'UTILITY' || !matchesDeliveryTemplate(snap.data())) throw new HttpsError('failed-precondition', 'Choose an approved utility template with body variables {{1}} for client name, {{2}} for products and quantity, and optional {{3}} for delivery date.');
+    const template = snap.data();
+    if (template?.status !== 'APPROVED' || template?.category !== 'UTILITY') throw new HttpsError('failed-precondition', 'Choose an approved Utility template.');
+    if (!matchesDeliveryTemplate(template)) throw new HttpsError('failed-precondition', `${template.name || 'This template'} cannot be used for delivery confirmation. Its body needs {{1}} for the client name and {{2}} for products and quantity; {{3}} for the delivery date is optional.`);
     await settingsRef.set({ deliveryTemplateId: ref.id }, { merge: true }); return { ok: true };
   });
 
