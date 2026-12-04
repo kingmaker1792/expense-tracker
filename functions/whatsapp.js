@@ -223,10 +223,22 @@ module.exports = (db, secret) => {
   });
   const whatsappUpdateConsent = plainCallable(async request => {
     requireStaff(request);
-    const { clientId, optedIn, delivery, marketing, optedOut, source, whatsappPhone } = request.data || {};
-    if (!clientId || !source || String(source).length > 100 || (whatsappPhone && !phone(whatsappPhone))) throw new HttpsError('invalid-argument', 'Client, consent source and valid phone are required.');
-    const ref = db.doc(`clients/${clientId}`);
-    await ref.update({ whatsappPhone: phone(whatsappPhone), whatsappConsent: { optedIn: optedIn === true, delivery: delivery === true, marketing: marketing === true, optedOut: optedOut === true, source: String(source), date: new Date().toISOString() } });
+    const { clientId, client, optedIn, delivery, marketing, optedOut, whatsappPhone } = request.data || {};
+    if (!phone(whatsappPhone)) throw new HttpsError('invalid-argument', 'A valid WhatsApp phone number is required.');
+    let ref; let profile = {};
+    if (clientId) {
+      ref = db.doc(`clients/${String(clientId)}`);
+      if (!(await ref.get()).exists) throw new HttpsError('not-found', 'Client profile was not found.');
+    } else {
+      const name = String(client?.name || '').trim(); const number = String(client?.phone || '').trim();
+      if (!name || name.length > 100 || !phone(number)) throw new HttpsError('invalid-argument', 'Choose a client from the order history.');
+      const match = await db.collection('orders').where('phone', '==', number).limit(20).get();
+      if (!match.docs.some(doc => doc.data().customer?.trim().toLowerCase() === name.toLowerCase())) throw new HttpsError('failed-precondition', 'This client is not in the order history.');
+      ref = db.collection('clients').doc();
+      profile = { name, phone: number, address: String(client.address || '').slice(0,500), hidden: false,
+        location: client.location === 'Inside complex' ? 'Inside complex' : 'Outside complex', residentReferral: client.residentReferral === true };
+    }
+    await ref.set({ ...profile, whatsappPhone: phone(whatsappPhone), whatsappConsent: { optedIn: optedIn === true, delivery: delivery === true, marketing: marketing === true, optedOut: optedOut === true, source: 'in person', date: new Date().toISOString() } }, { merge: true });
     return { ok: true };
   });
 
@@ -268,7 +280,9 @@ module.exports = (db, secret) => {
     const before = event.data?.before.data(); const after = event.data?.after.data();
     if (!shouldSendDeliveryMessage(before, after)) return;
     const settings = settingsData(await settingsRef.get()); if (!settings.enabled || !settings.deliveryEnabled || !settings.deliveryTemplateId) return;
-    const clients = await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
+    const normalizedPhone = phone(after.phone);
+    const normalizedClients = normalizedPhone ? await db.collection('clients').where('whatsappPhone', '==', normalizedPhone).limit(2).get() : null;
+    const clients = normalizedClients && !normalizedClients.empty ? normalizedClients : await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
     try {
       const template = (await templates.doc(settings.deliveryTemplateId).get()).data();
       const parameters = [after.customer, deliveredProductSummary(after)];

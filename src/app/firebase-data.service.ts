@@ -25,6 +25,7 @@ export interface Expense {
   id: string; name: string; amount: number; date: string; paymentMode: string; paidBy: string; type: ExpenseType; tripId?: string;
 }
 export interface DeliveryExpenseInput { amount: number; date: string; paymentMode: string; paidBy: string; }
+export interface OrderConsentInput { granted: boolean; }
 export interface Trip { id: string; name: string; destination: string; startDate: string; endDate: string; notes: string; }
 export interface OrderProduct { type: string; quantity: number; unitPrice: number; flavour: string; cakeMessage: string; bouquetType: string; hamperType?: string; comment: string; }
 
@@ -196,23 +197,33 @@ export class FirebaseDataService {
     });
   }
 
-  async addOrder(order: Omit<CakeOrder, 'id'>, expense?: DeliveryExpenseInput): Promise<void> {
+  async addOrder(order: Omit<CakeOrder, 'id'>, expense?: DeliveryExpenseInput, consent?: OrderConsentInput): Promise<void> {
     await this.runOperation('Saving order…', async () => {
       const db = await this.getDb(); const orderRef = doc(collection(db, 'orders'));
       await runTransaction(db, async transaction => {
         transaction.set(orderRef, { ...order, deliveryExpenseSynced: true });
         if (order.status === 'Delivered' || order.status === 'Closed') this.syncDeliveryExpense(transaction, db, orderRef.id, order, expense);
+        if (consent?.granted) this.recordDeliveryConsent(transaction, db, order);
       });
     });
   }
-  async updateOrder(order: CakeOrder, expense?: DeliveryExpenseInput): Promise<void> {
+  async updateOrder(order: CakeOrder, expense?: DeliveryExpenseInput, consent?: OrderConsentInput): Promise<void> {
     await this.runOperation('Updating order…', async () => {
       const db = await this.getDb(); const { id, ...data } = order;
       await runTransaction(db, async transaction => {
         transaction.set(doc(db, 'orders', id), { ...data, deliveryExpenseSynced: true });
         if (order.status === 'Delivered' || order.status === 'Closed') this.syncDeliveryExpense(transaction, db, id, order, expense);
+        if (consent?.granted) this.recordDeliveryConsent(transaction, db, order);
       });
     });
+  }
+  private recordDeliveryConsent(transaction: Transaction, db: Firestore, order: Pick<CakeOrder,'customer'|'phone'|'address'|'location'|'residentReferral'>): void {
+    const existing = this.clientProfiles().find(profile => this.clientKey(profile.name, profile.phone) === this.clientKey(order.customer, order.phone));
+    const ref = existing ? doc(db, 'clients', existing.id) : doc(collection(db, 'clients'));
+    transaction.set(ref, { name: order.customer.trim(), phone: order.phone.trim(), address: order.address.trim(), location: order.location,
+      residentReferral: order.residentReferral, hidden: false, whatsappPhone: order.phone.trim(),
+      whatsappConsent: { optedIn: true, delivery: true, marketing: existing?.whatsappConsent?.marketing === true, optedOut: false,
+        source: 'in person', date: new Date().toISOString() } }, { merge: true });
   }
   async deleteOrder(id: string): Promise<void> {
     await this.runOperation('Deleting order…', async () => {
