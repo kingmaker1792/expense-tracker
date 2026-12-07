@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { phone, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
+const { phone, isSenderReady, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken } = require('./whatsapp').helpers;
 
 test('rejects truncated or control-character Meta tokens before building an HTTP header', () => {
   assert.equal(validAccessToken('\u0016'), false);
@@ -13,6 +13,11 @@ test('normalizes India client numbers and rejects incomplete ones', () => {
   assert.equal(phone('9903513996'), '919903513996');
   assert.equal(phone('+91 99035 13996'), '919903513996');
   assert.equal(phone('123'), '');
+});
+test('requires an approved name for Meta-provided 555 senders', () => {
+  assert.equal(isSenderReady({ display_phone_number: '+1 555-833-8281', status: 'CONNECTED', name_status: 'AVAILABLE_WITHOUT_REVIEW' }), false);
+  assert.equal(isSenderReady({ display_phone_number: '+1 555-833-8281', status: 'CONNECTED', name_status: 'APPROVED' }), true);
+  assert.equal(isSenderReady({ display_phone_number: '+91 99999 99999', status: 'CONNECTED', name_status: 'AVAILABLE_WITHOUT_REVIEW' }), true);
 });
 test('previews approved template body with ordered parameters', () => {
   assert.equal(templateBody({ components: [{type:'BODY',text:'Dear {{1}}, order {{2}} is ready.'}] }, ['Sonam','AB12']), 'Dear Sonam, order AB12 is ready.');

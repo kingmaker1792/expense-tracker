@@ -15,6 +15,7 @@ function phone(value) {
   if (digits.length === 11 && digits.startsWith('0')) digits = `91${digits.slice(1)}`;
   return /^\d{11,15}$/.test(digits) ? digits : '';
 }
+function isSenderReady(data) { const number = phone(data?.display_phone_number); return !!number && data?.status === 'CONNECTED' && (!number.startsWith('1555') || data.name_status === 'APPROVED'); }
 const INTERNAL_TEST_RECIPIENT = phone('9903513996');
 function requireStaff(request, admin = false) {
   const email = request.auth?.token?.email?.toLowerCase();
@@ -95,6 +96,17 @@ module.exports = (db, secret) => {
     if (!response.ok) throw new HttpsError('failed-precondition', `Meta API ${result.error?.code || response.status}: ${result.error?.message || 'Request failed'}`);
     return result;
   }
+  let senderCache = { checkedAt: 0, value: null };
+  async function senderReadiness() {
+    if (senderCache.value && Date.now() - senderCache.checkedAt < 5 * 60000) return senderCache.value;
+    const config = secretConfig(secret);
+    if (!/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set the WhatsApp phone number ID in Firebase Secret Manager.');
+    const result = await meta(`${config.phoneNumberId}?fields=display_phone_number,verified_name,name_status,status`);
+    const value = { number: result.display_phone_number, verifiedName: result.verified_name, nameStatus: result.name_status || '', status: result.status || '',
+      sendReady: isSenderReady(result) };
+    senderCache = { checkedAt: Date.now(), value };
+    return value;
+  }
   async function eligible(clientId, category) {
     const client = await db.doc(`clients/${clientId}`).get();
     const data = client.data();
@@ -152,13 +164,12 @@ module.exports = (db, secret) => {
   });
   const whatsappTestConnection = callable(async request => {
     requireStaff(request);
-    const config = secretConfig(secret);
-    if (!/^\d+$/.test(String(config.phoneNumberId || ''))) throw new HttpsError('failed-precondition', 'Set phoneNumberId in MANNAM_WHATSAPP_CONFIG.');
-    const result = await meta(`${config.phoneNumberId}?fields=display_phone_number,verified_name`);
-    return { number: result.display_phone_number, verifiedName: result.verified_name };
+    return senderReadiness();
   });
+  const whatsappSenderStatus = callable(async request => { requireStaff(request); return senderReadiness(); });
   const whatsappSendTest = callable(async request => {
     const sender = requireStaff(request);
+    if (!(await senderReadiness()).sendReady) throw new HttpsError('failed-precondition', 'Meta has not approved the display name for the API sender number yet. Check WhatsApp Manager → Phone numbers.');
     const settings = settingsData(await settingsRef.get());
     const config = secretConfig(secret);
     const recipient = INTERNAL_TEST_RECIPIENT;
@@ -223,10 +234,11 @@ module.exports = (db, secret) => {
     for (const doc of snapshot.docs) if (['Pending', 'Scheduled'].includes(doc.data().status)) await doc.ref.update({ status: 'Cancelled' });
     return { ok: true };
   });
-  const whatsappRetryMessage = plainCallable(async request => {
+  const whatsappRetryMessage = callable(async request => {
     requireStaff(request);
     const ref = messages.doc(String(request.data?.id || ''));
-    await db.runTransaction(async tx => { const snap = await tx.get(ref); if (snap.data()?.status !== 'Failed') throw new HttpsError('failed-precondition', 'Only failed messages can be retried.'); tx.update(ref, { status: 'Pending', scheduledAt: new Date().toISOString(), failureReason: '' }); });
+    if (!(await senderReadiness()).sendReady) throw new HttpsError('failed-precondition', 'Meta must approve the API sender display name before retrying.');
+    await db.runTransaction(async tx => { const snap = await tx.get(ref); if (snap.data()?.status !== 'Failed') throw new HttpsError('failed-precondition', 'Only failed messages can be retried.'); tx.update(ref, { status: 'Pending', scheduledAt: new Date().toISOString(), failureReason: '', attempts: 0 }); });
     return { ok: true };
   });
   const whatsappUpdateConsent = plainCallable(async request => {
@@ -250,9 +262,54 @@ module.exports = (db, secret) => {
     return { ok: true };
   });
 
+  async function backfillDeliveryConsent(sender) {
+    const marker = db.doc('whatsappSettings/delivery-consent-backfill-v1');
+    const now = new Date();
+    const claimed = await db.runTransaction(async tx => {
+      const previous = (await tx.get(marker)).data();
+      if (previous?.status === 'complete' || (previous?.status === 'running' && now.getTime() - Date.parse(previous.startedAt || '') < 10 * 60000)) return false;
+      tx.set(marker, { status: 'running', startedAt: now.toISOString(), startedBy: sender });
+      return true;
+    });
+    if (!claimed) return { ok: true, alreadyStarted: true };
+    try {
+      const [profiles, orders] = await Promise.all([db.collection('clients').get(), db.collection('orders').get()]);
+      const optedOutNumbers = new Set(profiles.docs.filter(doc => doc.data().whatsappConsent?.optedOut === true).map(doc => phone(doc.data().whatsappPhone || doc.data().phone)).filter(Boolean));
+      const key = (name, number) => `${String(name || '').trim().toLowerCase()}|${number}`;
+      const existing = new Set(profiles.docs.map(doc => key(doc.data().name, phone(doc.data().phone))));
+      const hidden = new Set(profiles.docs.filter(doc => doc.data().hidden).map(doc => key(doc.data().name, phone(doc.data().phone))));
+      const updates = [];
+      for (const doc of profiles.docs) {
+        const data = doc.data(); const number = phone(data.whatsappPhone || data.phone);
+        if (!number || data.hidden || optedOutNumbers.has(number)) continue;
+        const consent = data.whatsappConsent || {};
+        updates.push({ ref: doc.ref, data: { whatsappPhone: number, whatsappConsent: { optedIn: true, delivery: true, marketing: consent.marketing === true, optedOut: false, source: consent.source || 'in person', date: consent.date || now.toISOString() } } });
+      }
+      for (const doc of orders.docs) {
+        const data = doc.data(); const number = phone(data.phone); const name = String(data.customer || '').trim(); const profileKey = key(name, number);
+        if (!number || !name || optedOutNumbers.has(number) || existing.has(profileKey) || hidden.has(profileKey)) continue;
+        existing.add(profileKey);
+        updates.push({ ref: db.collection('clients').doc(), data: { name, firstName: firstName(name, data.customerFirstName), lastName: String(data.customerLastName || name.split(/\s+/).slice(1).join(' ')).trim(), phone: String(data.phone).trim(), whatsappPhone: number,
+          address: String(data.address || '').slice(0, 500), location: data.location === 'Inside complex' ? 'Inside complex' : 'Outside complex', residentReferral: data.residentReferral === true, hidden: false,
+          whatsappConsent: { optedIn: true, delivery: true, marketing: false, optedOut: false, source: 'in person', date: now.toISOString() } } });
+      }
+      for (let start = 0; start < updates.length; start += 400) {
+        const batch = db.batch();
+        for (const update of updates.slice(start, start + 400)) batch.set(update.ref, update.data, { merge: true });
+        await batch.commit();
+      }
+      await marker.set({ status: 'complete', completedAt: FieldValue.serverTimestamp(), updated: updates.length, existingProfiles: profiles.size, ordersChecked: orders.size }, { merge: true });
+      return { ok: true, updated: updates.length };
+    } catch (error) {
+      await marker.set({ status: 'failed', failureReason: errorText(error), failedAt: FieldValue.serverTimestamp() }, { merge: true });
+      throw error;
+    }
+  }
+  const whatsappBackfillDeliveryConsent = plainCallable(async request => backfillDeliveryConsent(requireStaff(request)));
+
   async function processMessage(doc) {
     const data = doc.data();
-    if (!['Pending', 'Scheduled'].includes(data.status) || Date.parse(data.scheduledAt) > Date.now()) return;
+    if (!['Pending', 'Scheduled', 'Blocked'].includes(data.status) || Date.parse(data.scheduledAt) > Date.now()) return;
     const settings = settingsData(await settingsRef.get());
     if (!settings.enabled) return;
     const config = secretConfig(secret);
@@ -264,39 +321,66 @@ module.exports = (db, secret) => {
       if (!consent || consent.phone !== data.phone) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Client consent or number changed.' }); return; }
     }
     if (settings.mode === 'test' && !(config.testRecipients || []).map(phone).includes(data.phone)) { await doc.ref.update({ status: 'Cancelled', failureReason: 'Recipient is not on the test list.' }); return; }
+    const sender = await senderReadiness();
+    if (!sender.sendReady) {
+      if (data.status !== 'Blocked') await doc.ref.update({ status: 'Blocked', failureReason: 'API sender display name is awaiting Meta approval.' });
+      return;
+    }
     const day = localDay(); const month = day.slice(0, 7);
     const daySpend = (await messages.where('sentDay', '==', day).get()).docs.reduce((sum, item) => sum + Number(item.data().estimatedCost || 0), 0);
     const monthSpend = (await messages.where('sentMonth', '==', month).get()).docs.reduce((sum, item) => sum + Number(item.data().estimatedCost || 0), 0);
     if ((settings.dailyBudget > 0 && daySpend + data.estimatedCost > settings.dailyBudget) || (settings.monthlyBudget > 0 && monthSpend + data.estimatedCost > settings.monthlyBudget)) return;
-    const claimed = await db.runTransaction(async tx => { const current = await tx.get(doc.ref); if (!['Pending', 'Scheduled'].includes(current.data()?.status)) return false; tx.update(doc.ref, { status: 'Processing', processingAt: FieldValue.serverTimestamp(), attempts: FieldValue.increment(1) }); return true; });
+    const claimed = await db.runTransaction(async tx => { const current = await tx.get(doc.ref); if (!['Pending', 'Scheduled', 'Blocked'].includes(current.data()?.status)) return false; tx.update(doc.ref, { status: 'Processing', processingAt: FieldValue.serverTimestamp(), attempts: FieldValue.increment(1) }); return true; });
     if (!claimed) return;
     try {
       const components = data.parameters.length ? [{ type: 'body', parameters: data.parameters.map(text => ({ type: 'text', text })) }] : [];
       if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(data.headerFormat) && data.mediaUrl) components.unshift({ type: 'header', parameters: [{ type: data.headerFormat.toLowerCase(), [data.headerFormat.toLowerCase()]: { link: data.mediaUrl } }] });
       const result = await meta(`${config.phoneNumberId}/messages`, 'POST', { messaging_product: 'whatsapp', to: data.phone, type: 'template', template: { name: data.templateName, language: { code: data.language }, ...(components.length ? { components } : {}) } });
-      await doc.ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: day, sentMonth: month });
+      await doc.ref.update({ status: 'API accepted', messageId: result.messages?.[0]?.id || '', acceptedAt: FieldValue.serverTimestamp(), sentDay: day, sentMonth: month, failureReason: '' });
     } catch (error) {
       const attempts = (data.attempts || 0) + 1;
-      await doc.ref.update({ status: attempts >= 3 ? 'Failed' : 'Pending', scheduledAt: new Date(Date.now() + attempts * 60000).toISOString(), failureReason: errorText(error) });
+      const senderNotApproved = /Meta API 131037/.test(errorText(error));
+      if (senderNotApproved) senderCache.checkedAt = 0;
+      await doc.ref.update({ status: senderNotApproved ? 'Blocked' : attempts >= 3 ? 'Failed' : 'Pending', scheduledAt: new Date(Date.now() + attempts * 60000).toISOString(), failureReason: errorText(error) });
     }
   }
   const whatsappProcessQueue = onSchedule({ region: REGION, schedule: 'every 1 minutes', secrets: [secret], maxInstances: 1, timeoutSeconds: 540 }, async () => {
-    const snapshot = await messages.where('status', 'in', ['Pending', 'Scheduled']).limit(50).get();
+    await backfillDeliveryConsent('one-time queue migration');
+    const snapshot = await messages.where('status', 'in', ['Pending', 'Scheduled', 'Blocked']).limit(50).get();
     for (const doc of snapshot.docs) await processMessage(doc);
+    const sender = await senderReadiness().catch(() => null);
+    if (sender?.sendReady) {
+      const failed = await messages.where('status', '==', 'Failed').limit(500).get();
+      for (const doc of failed.docs) {
+        const data = doc.data();
+        if (!['delivery', 'delivery-test'].includes(data.source) || !/131037/.test(data.failureReason || '') || data.messageId || Date.parse(data.scheduledAt || '') < Date.now() - 24 * 3600000) continue;
+        await db.runTransaction(async tx => {
+          const current = await tx.get(doc.ref);
+          if (current.data()?.status === 'Failed' && /131037/.test(current.data()?.failureReason || '') && !current.data()?.messageId) tx.update(doc.ref, { status: 'Pending', attempts: 0, scheduledAt: new Date().toISOString(), failureReason: '' });
+        });
+      }
+    }
   });
   const whatsappDeliveryAutomation = onDocumentWritten({ region: REGION, document: 'orders/{orderId}', secrets: [secret] }, async event => {
     const before = event.data?.before.data(); const after = event.data?.after.data();
     if (!shouldSendDeliveryMessage(before, after)) return;
     const settings = settingsData(await settingsRef.get()); if (!settings.enabled || !settings.deliveryEnabled || !settings.deliveryTemplateId) return;
     const normalizedPhone = phone(after.phone);
-    const normalizedClients = normalizedPhone ? await db.collection('clients').where('whatsappPhone', '==', normalizedPhone).limit(2).get() : null;
-    const clients = normalizedClients && !normalizedClients.empty ? normalizedClients : await db.collection('clients').where('phone', '==', after.phone).limit(2).get();
     try {
       const template = (await templates.doc(settings.deliveryTemplateId).get()).data();
       const parameters = [firstName(after.customer, after.customerFirstName), deliveredProductSummary(after)];
       if (/\{\{3\}\}/.test(template?.components?.find(part => part.type === 'BODY')?.text || '')) parameters.push(deliveryDateText(after.dueDate));
-      if (clients.empty) throw new Error('No client profile matches this order phone number.');
-      await enqueue({ clientId: clients.docs[0].id, templateId: settings.deliveryTemplateId, parameters, source: 'delivery', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'delivery review');
+      const normalizedClients = normalizedPhone ? await db.collection('clients').where('whatsappPhone', '==', normalizedPhone).limit(20).get() : null;
+      const rawClients = await db.collection('clients').where('phone', '==', after.phone).limit(20).get();
+      const candidates = new Map([...(normalizedClients?.docs || []), ...rawClients.docs].map(doc => [doc.id, doc]));
+      const name = String(after.customer || '').trim().toLowerCase();
+      const eligibleClients = [...candidates.values()].filter(doc => {
+        const data = doc.data(); const consent = data.whatsappConsent || {};
+        return !data.hidden && phone(data.whatsappPhone || data.phone) === normalizedPhone && consent.optedIn === true && consent.delivery === true && consent.optedOut !== true && !!consent.date && !!consent.source;
+      });
+      const client = eligibleClients.find(doc => String(doc.data().name || '').trim().toLowerCase() === name) || eligibleClients[0];
+      if (!client) throw new Error('No client profile with delivery consent matches this order phone number.');
+      await enqueue({ clientId: client.id, templateId: settings.deliveryTemplateId, parameters, source: 'delivery', orderId: event.params.orderId, key: `delivery:${event.params.orderId}` }, 'delivery review');
       if (after.deliveryMessageTestCopy === true) {
         const ref = messages.doc(hash(`delivery-test:${event.params.orderId}`));
         try { await ref.create({ clientId: '', clientName: 'Internal test', phone: INTERNAL_TEST_RECIPIENT, templateId: settings.deliveryTemplateId,
@@ -356,6 +440,6 @@ module.exports = (db, secret) => {
     }
     return res.sendStatus(200);
   });
-  return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
+  return { whatsappGetSettings, whatsappSaveSettings, whatsappTestConnection, whatsappSenderStatus, whatsappSendTest, whatsappSyncTemplates, whatsappQueueMessage, whatsappQueueCampaign, whatsappCancelCampaign, whatsappRetryMessage, whatsappUpdateConsent, whatsappBackfillDeliveryConsent, whatsappProcessQueue, whatsappDeliveryAutomation, whatsappSetDeliveryTemplate, whatsappWebhook };
 };
-module.exports.helpers = { phone, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken };
+module.exports.helpers = { phone, isSenderReady, templateBody, firstName, deliveredProductSummary, deliveryDateText, matchesDeliveryTemplate, shouldSendDeliveryMessage, signatureValid, localDay, validAccessToken };

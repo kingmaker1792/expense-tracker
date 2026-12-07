@@ -220,10 +220,12 @@ export class FirebaseDataService {
     });
   }
   private recordDeliveryConsent(transaction: Transaction, db: Firestore, order: Pick<CakeOrder,'customer'|'customerFirstName'|'customerLastName'|'phone'|'address'|'location'|'residentReferral'>): void {
-    const existing = this.clientProfiles().find(profile => this.clientKey(profile.name, profile.phone) === this.clientKey(order.customer, order.phone));
+    const number = this.normalizedWhatsappPhone(order.phone);
+    if (!number || this.clientProfiles().some(profile => this.normalizedWhatsappPhone(profile.whatsappPhone || profile.phone) === number && profile.whatsappConsent?.optedOut === true)) return;
+    const existing = this.clientProfiles().find(profile => profile.name.trim().toLocaleLowerCase() === order.customer.trim().toLocaleLowerCase() && this.normalizedWhatsappPhone(profile.phone) === number);
     const ref = existing ? doc(db, 'clients', existing.id) : doc(collection(db, 'clients'));
     transaction.set(ref, { name: order.customer.trim(), phone: order.phone.trim(), address: order.address.trim(), location: order.location,
-      residentReferral: order.residentReferral, hidden: false, whatsappPhone: order.phone.trim(),
+      residentReferral: order.residentReferral, hidden: false, whatsappPhone: number,
       firstName: order.customerFirstName?.trim() || order.customer.trim().split(/\s+/)[0], lastName: order.customerLastName?.trim() ?? order.customer.trim().split(/\s+/).slice(1).join(' '),
       whatsappConsent: { optedIn: true, delivery: true, marketing: existing?.whatsappConsent?.marketing === true, optedOut: false,
         source: 'in person', date: new Date().toISOString() } }, { merge: true });
@@ -379,5 +381,6 @@ export class FirebaseDataService {
     return 'Google sign-in failed. Check your connection and Firebase Authentication settings, then try again.';
   }
   private isCurrentMonth(value: string): boolean { const date = new Date(`${value}T00:00:00`); const now = new Date(); return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth(); }
+  private normalizedWhatsappPhone(value: string): string { let digits = value.replace(/\D/g, ''); if (digits.length === 10) digits = `91${digits}`; if (digits.length === 11 && digits.startsWith('0')) digits = `91${digits.slice(1)}`; return /^\d{11,15}$/.test(digits) ? digits : ''; }
   private clientKey(name: string, phone: string): string { return `${name.trim().toLocaleLowerCase()}|${phone.replace(/\D/g, '')}`; }
 }
