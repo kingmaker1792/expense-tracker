@@ -1,0 +1,349 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAllowedFamilyMember() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'manmohan531993@gmail.com',
+          'sonamagarwal463@gmail.com'
+        ];
+    }
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return signedIn() && request.auth.token.email == 'manmohan531993@gmail.com';
+    }
+
+    function isDefaultAdmin() {
+      return signedIn() && request.auth.token.email == 'chatterjee.sayak@gmail.com';
+    }
+
+    function hasApprovedRole(role) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/accessRequests/$(request.auth.uid))
+        && get(/databases/$(database)/documents/accessRequests/$(request.auth.uid)).data.status == 'approved'
+        && get(/databases/$(database)/documents/accessRequests/$(request.auth.uid)).data.role == role;
+    }
+
+    function canReadResidents() {
+      return isSuperAdmin() || isDefaultAdmin() || hasApprovedRole('admin') || hasApprovedRole('viewer');
+    }
+
+    function canWriteResidents() {
+      return isSuperAdmin() || isDefaultAdmin() || hasApprovedRole('admin');
+    }
+    function canManageSurveys() {
+      return isSuperAdmin();
+    }
+    function isPublicSurvey(surveyId) {
+      return exists(/databases/$(database)/documents/residentSurveys/$(surveyId))
+        && get(/databases/$(database)/documents/residentSurveys/$(surveyId)).data.publicAccess == true
+        && get(/databases/$(database)/documents/residentSurveys/$(surveyId)).data.status == 'open';
+    }
+    function validExpense() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['name', 'amount', 'date', 'paymentMode', 'paidBy', 'type'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.amount is number && data.amount > 0
+        && data.date is string
+        && data.paymentMode in ['GPay', 'Cash', 'Debit card', 'Credit card']
+        && data.paidBy in ['Manmohan', 'Sonam', 'Nadani', 'Gopal']
+        && data.type in ['cake', 'home'];
+    }
+
+    function validOrder() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'customer', 'customerFirstName', 'customerLastName', 'phone', 'address', 'occasion', 'flavour', 'cakeType',
+          'setup', 'deliveredBy', 'deliveryPayment', 'deliveryMethod', 'deliveryFeeType', 'deliveryBookedBy',
+          'deliveryCost', 'quantity', 'cakeWeight', 'cakeMessage', 'comment', 'showComment', 'amount', 'advancePaid', 'paymentMode', 'payments',
+          'deliveryAmount', 'extraExpenses', 'deliveryExpense', 'deliveryExpenseSynced', 'dueDate', 'status', 'location', 'residentReferral', 'products',
+          'deliveryMessageDecision', 'deliveryMessageTestCopy'
+        ])
+        && data.customer is string && data.customer.size() > 0 && data.customer.size() <= 100
+        && (!('customerFirstName' in data) || (data.customerFirstName is string && data.customerFirstName.size() > 0 && data.customerFirstName.size() <= 100))
+        && (!('customerLastName' in data) || (data.customerLastName is string && data.customerLastName.size() <= 100))
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 20
+        && data.address is string && data.occasion is string
+        && (!('location' in data) || data.location in ['Inside complex', 'Outside complex'])
+        && (!('residentReferral' in data) || data.residentReferral is bool)
+        && data.flavour is string && data.cakeType is string && data.cakeWeight is string
+        && data.cakeMessage is string && data.deliveredBy is string
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 1000))
+        && (!('showComment' in data) || data.showComment is bool)
+        && data.setup in ['Delivery', 'Cake setup', 'Self pickup']
+        && (!('deliveryPayment' in data) || data.deliveryPayment in ['Cab from us', 'Cab from client'])
+        && (!('deliveryMethod' in data) || data.deliveryMethod in ['Cab', 'Delivery man', 'Porter'])
+        && (!('deliveryFeeType' in data) || data.deliveryFeeType in ['Free', 'Paid'])
+        && (!('deliveryBookedBy' in data) || data.deliveryBookedBy in ['Client', 'Us'])
+        && (!('deliveryCost' in data) || (data.deliveryCost is number && data.deliveryCost >= 0))
+        && data.status in ['Confirmed', 'In progress', 'Ready', 'Delivered', 'Closed']
+        && data.quantity is number && data.quantity >= 1
+        && (!('products' in data) || (data.products is list && data.products.size() > 0 && data.products.size() <= 9))
+        && ((data.cakeType == 'Hamper' && data.cakeWeight == '' && data.flavour == '' && data.cakeMessage == '')
+          || (data.cakeType in ['Cupcake', 'Brownie'] && data.cakeWeight == '')
+          || (data.cakeType in ['Dessert box', 'Bouquet'] && data.cakeWeight == '')
+          || (!(data.cakeType in ['Hamper', 'Cupcake', 'Brownie', 'Dessert box', 'Bouquet']) && data.cakeWeight.size() > 0))
+        && data.amount is number && data.amount > 0
+        && data.advancePaid is number && data.advancePaid >= 0
+        && (!('paymentMode' in data) || data.paymentMode in ['Online', 'Cash'])
+        && (!('payments' in data) || (data.payments is list && data.payments.size() <= 200))
+        && data.deliveryAmount is number && data.deliveryAmount >= 0
+        && data.extraExpenses is number && data.extraExpenses >= 0
+        && (!('deliveryExpense' in data) || (data.deliveryExpense is number && data.deliveryExpense >= 0))
+        && (!('deliveryExpenseSynced' in data) || data.deliveryExpenseSynced is bool)
+        && (!('deliveryMessageDecision' in data) || data.deliveryMessageDecision in ['send', 'reject'])
+        && (!('deliveryMessageTestCopy' in data) || data.deliveryMessageTestCopy is bool)
+        && data.dueDate is string;
+    }
+
+    function validMessageTemplate() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['title', 'category', 'message'])
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 80
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 40
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 2000;
+    }
+
+    function validClient() {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['name', 'phone', 'address', 'hidden'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 20
+        && data.address is string && data.address.size() <= 500
+        && data.hidden is bool;
+    }
+
+    match /expenses/{expenseId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember() && validExpense();
+    }
+    match /trips/{tripId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['name','destination','startDate','endDate','notes'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.destination is string && request.resource.data.destination.size() <= 100
+        && request.resource.data.startDate is string && request.resource.data.endDate is string
+        && request.resource.data.endDate >= request.resource.data.startDate
+        && request.resource.data.notes is string && request.resource.data.notes.size() <= 1000;
+    }
+    match /tripExpenses/{expenseId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['name','amount','date','paymentMode','paidBy','type','tripId'])
+        && request.resource.data.tripId is string && exists(/databases/$(database)/documents/trips/$(request.resource.data.tripId))
+        && request.resource.data.type == 'home'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.amount is number && request.resource.data.amount > 0
+        && request.resource.data.date is string
+        && request.resource.data.paymentMode in ['GPay','Cash','Debit card','Credit card']
+        && request.resource.data.paidBy in ['Manmohan','Sonam','Nadani','Gopal'];
+    }
+
+    match /orders/{orderId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember() && validOrder();
+    }
+
+    match /clients/{clientId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember() && validClient();
+    }
+
+    match /settings/frequent-expenses {
+      allow read: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['cake', 'home'])
+        && request.resource.data.cake is list
+        && request.resource.data.home is list
+        && request.resource.data.cake.size() <= 100
+        && request.resource.data.home.size() <= 100;
+      allow delete: if false;
+    }
+
+    match /messageTemplates/{templateId} {
+      allow read, delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember() && validMessageTemplate();
+    }
+
+    match /bakeryProducts/{productId} {
+      allow read: if true;
+      allow delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['name', 'description', 'category', 'price', 'minQuantity', 'maxQuantity', 'discountPercent', 'discountTiers', 'images', 'flavour', 'type', 'occasions', 'badge', 'collection', 'size', 'isSample'])
+        && (!('isSample' in request.resource.data) || request.resource.data.isSample is bool)
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.description is string && request.resource.data.description.size() <= 2000
+        && request.resource.data.category in ['Cakes', 'Cupcakes', 'Brownies']
+        && request.resource.data.price is number && request.resource.data.price > 0
+        && request.resource.data.minQuantity is number && request.resource.data.minQuantity > 0
+        && request.resource.data.maxQuantity is number && request.resource.data.maxQuantity >= request.resource.data.minQuantity
+        && (request.resource.data.discountPercent == null || (request.resource.data.discountPercent is number && request.resource.data.discountPercent >= 0 && request.resource.data.discountPercent <= 100))
+        && request.resource.data.discountTiers is list && request.resource.data.discountTiers.size() <= 20
+        && request.resource.data.images is list && request.resource.data.images.size() <= 20
+        && request.resource.data.flavour is string && request.resource.data.type is string
+        && request.resource.data.occasions is list && request.resource.data.occasions.size() <= 20
+        && (!('badge' in request.resource.data) || (request.resource.data.badge is string && request.resource.data.badge.size() <= 60))
+        && (!('collection' in request.resource.data) || (request.resource.data.collection is string && request.resource.data.collection.size() <= 60))
+        && (!('size' in request.resource.data) || (request.resource.data.size is string && request.resource.data.size.size() <= 100));
+    }
+    match /bakerySettings/discount {
+      allow read: if true;
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['percent'])
+        && request.resource.data.percent is number && request.resource.data.percent >= 0 && request.resource.data.percent <= 100;
+      allow delete: if false;
+    }
+    match /bakerySettings/sampleImport {
+      allow read: if isAllowedFamilyMember();
+      allow create: if isAllowedFamilyMember() && request.resource.data.keys().hasOnly(['imported']) && request.resource.data.imported == true;
+      allow update, delete: if false;
+    }
+    match /bakeryHiddenSamples/{sampleId} {
+      allow read: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember() && request.resource.data.keys().hasOnly(['hidden']) && request.resource.data.hidden == true;
+      allow delete: if isAllowedFamilyMember();
+    }
+    match /bakerySections/{sectionId} {
+      allow read: if true;
+      allow delete: if isAllowedFamilyMember();
+      allow create, update: if isAllowedFamilyMember()
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'description', 'image', 'images', 'occasion', 'link', 'action', 'customerName', 'rating', 'reviewDate', 'productId', 'phone', 'instagram', 'zomato', 'isSample'])
+        && (!('isSample' in request.resource.data) || request.resource.data.isSample is bool)
+        && request.resource.data.kind in ['Custom creation', 'Custom request', 'Highlight', 'Offer', 'Review', 'About', 'Contact']
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 100
+        && request.resource.data.description is string && request.resource.data.description.size() > 0 && request.resource.data.description.size() <= 2000
+        && request.resource.data.image is string && request.resource.data.image.size() <= 2048
+        && (!('images' in request.resource.data) || (request.resource.data.images is list && request.resource.data.images.size() <= 20))
+        && (!('rating' in request.resource.data) || (request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5));
+    }
+
+    match /residents/{residentId} {
+      allow read: if canReadResidents();
+      allow create, update, delete: if canWriteResidents();
+    }
+    match /coordinators/{coordinatorId} {
+      allow read: if canReadResidents();
+      allow create, update, delete: if canWriteResidents();
+    }
+    match /coordinatorAssignments/{assignmentId} {
+      allow read: if canReadResidents();
+      allow create, update, delete: if canWriteResidents();
+    }
+    match /publicDirectory/{residentId} {
+      allow read: if true;
+      allow create, update, delete: if canWriteResidents();
+    }
+    match /accessRequests/{userId} {
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.role == '';
+      allow get: if signedIn() && (request.auth.uid == userId || isSuperAdmin());
+      allow list, update: if isSuperAdmin();
+      allow delete: if false;
+    }
+    match /emailAccess/{email} {
+      allow get: if isSuperAdmin() || (signedIn() && request.auth.token.email == email);
+      allow list, create, update, delete: if isSuperAdmin();
+    }
+    match /residentSurveys/{surveyId} {
+      allow get: if canManageSurveys() || (resource.data.publicAccess == true && resource.data.status == 'open');
+      allow list: if canManageSurveys();
+      allow create, update, delete: if canManageSurveys();
+      match /eligibleResidents/{emailHash} {
+        allow get: if canManageSurveys() || (signedIn() && resource.data.email == request.auth.token.email);
+        allow list, create, update, delete: if canManageSurveys();
+      }
+      match /emailLocks/{emailKey} {
+        allow get: if canManageSurveys() || (signedIn() && emailKey == request.auth.token.email);
+        allow list: if canManageSurveys();
+        allow create: if signedIn() && emailKey == request.auth.token.email
+          && request.resource.data.keys().hasOnly(['surveyId','responseId','createdAt'])
+          && request.resource.data.surveyId == surveyId
+          && request.resource.data.responseId is string
+          && isPublicSurvey(surveyId)
+          && existsAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId))
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.surveyId == surveyId
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.email == request.auth.token.email;
+        allow update, delete: if canManageSurveys();
+      }
+      match /unitLocks/{unitKey} {
+        allow get: if canManageSurveys() || signedIn();
+        allow list: if canManageSurveys();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['surveyId','responseId','towerKey','flatKey','createdAt'])
+          && request.resource.data.surveyId == surveyId
+          && request.resource.data.responseId is string
+          && request.resource.data.towerKey is string
+          && request.resource.data.flatKey is string
+          && request.resource.data.towerKey.matches('^[a-z0-9-]{1,50}$')
+          && request.resource.data.flatKey.matches('^[a-z0-9-]{1,50}$')
+          && unitKey == request.resource.data.towerKey + '|' + request.resource.data.flatKey
+          && isPublicSurvey(surveyId)
+          && existsAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId))
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.surveyId == surveyId
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.email == request.auth.token.email
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.towerKey == request.resource.data.towerKey
+          && getAfter(/databases/$(database)/documents/residentSurveyResponses/$(request.resource.data.responseId)).data.flatKey == request.resource.data.flatKey;
+        allow update, delete: if canManageSurveys();
+      }
+    }
+    match /residentSurveyResponses/{responseId} {
+      allow get: if canManageSurveys() || (signedIn() && resource.data.email == request.auth.token.email);
+      allow list: if canManageSurveys();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['surveyId','name','email','tower','flatNo','towerKey','flatKey','matchedResident','questions','answers','submittedAt'])
+        && request.resource.data.surveyId is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
+        && request.resource.data.tower is string && request.resource.data.tower.size() > 0 && request.resource.data.tower.size() <= 60
+        && request.resource.data.flatNo is string && request.resource.data.flatNo.size() > 0 && request.resource.data.flatNo.size() <= 60
+        && request.resource.data.towerKey is string && request.resource.data.flatKey is string
+        && request.resource.data.matchedResident is bool
+        && request.resource.data.questions is list && request.resource.data.questions.size() > 0 && request.resource.data.questions.size() <= 20
+        && request.resource.data.answers is map && request.resource.data.answers.size() > 0 && request.resource.data.answers.size() <= 20
+        && request.resource.data.submittedAt is timestamp
+        && isPublicSurvey(request.resource.data.surveyId)
+        && existsAfter(/databases/$(database)/documents/residentSurveys/$(request.resource.data.surveyId)/emailLocks/$(request.auth.token.email))
+        && existsAfter(/databases/$(database)/documents/residentSurveys/$(request.resource.data.surveyId)/unitLocks/$(request.resource.data.towerKey + '|' + request.resource.data.flatKey));
+      allow update: if false;
+      allow delete: if canManageSurveys();
+    }
+    match /residentSurveyInvitations/{token} {
+      allow get: if canManageSurveys() || (token.size() >= 20 && (!('status' in resource.data) || resource.data.status != 'revoked'));
+      allow list, delete: if canManageSurveys();
+      allow create: if canManageSurveys()
+        && request.resource.data.keys().hasOnly(['campaignId','campaignTitle','questions','residentId','residentName','recipientEmail','tower','flatNo','answers','createdAt','respondedAt'])
+        && request.resource.data.campaignId is string
+        && request.resource.data.questions is list
+        && request.resource.data.questions.size() > 0
+        && request.resource.data.questions.size() <= 20
+        && request.resource.data.answers is map;
+      allow update: if canManageSurveys()
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers','respondedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAll(['answers','respondedAt'])
+          && request.resource.data.answers is map
+          && request.resource.data.answers.size() > 0
+          && request.resource.data.answers.size() <= 20
+          && request.resource.data.respondedAt is timestamp)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response','comment','respondedAt'])
+          && request.resource.data.response is string
+          && request.resource.data.response in resource.data.options
+          && request.resource.data.comment is string
+          && request.resource.data.comment.size() <= 1200
+          && request.resource.data.respondedAt is timestamp);
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
